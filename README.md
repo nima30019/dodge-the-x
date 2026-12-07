@@ -14,7 +14,9 @@ Move, crouch, lean, and jump in front of your webcam to dodge yellow-black hazar
 - **Bilingual UI & Voice:** Instant switch between **Persian (فارسی)** and **English**.
 
 ## 🚀 Play Online (GitHub Pages)
-Open the GitHub Pages link on any laptop, PC, or mobile browser and allow camera access (`HTTPS` is required by browsers for webcam access).
+👉 **Live Demo:** https://nima30019.github.io/dodge-the-x/
+
+Open the link on any laptop, PC, or mobile browser and allow camera access (`HTTPS` is required by browsers for webcam access).
 
 > Tip: Append `?demo=1` to the URL to preview in Demo Simulator mode without a webcam.
 
