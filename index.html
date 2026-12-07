@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DODGE THE X! — بازی بینایی ماشین</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Hidden raw webcam video -->
+    <video id="webcam" playsinline autoplay muted></video>
+
+    <!-- 16:9 Stage Container -->
+    <div id="stage-wrap" class="stage-wrap">
+      <canvas id="game-canvas" width="1280" height="720"></canvas>
+
+      <!-- TOP IN-GAME HUD (Matches Wooshi's Dodge the X! layout) -->
+      <header id="game-hud" class="game-hud hidden" dir="ltr">
+        <!-- Hands on Head to Exit indicator (Top-Left) -->
+        <button id="exit-gesture-btn" class="exit-gesture-pill" title="Hands on head for 1.5s or click to exit">
+          <span class="exit-icon-ring">
+            <svg class="ring-svg" viewBox="0 0 44 44">
+              <circle class="ring-bg" cx="22" cy="22" r="19" />
+              <circle id="exit-ring-progress" class="ring-fg" cx="22" cy="22" r="19" />
+            </svg>
+            <!-- Hands-on-head silhouette icon -->
+            <svg class="pose-icon" viewBox="0 0 32 32" fill="none">
+              <circle cx="16" cy="11" r="4.2" fill="currentColor" />
+              <path d="M16 16.5C12.5 16.5 10.5 19 10.5 22.5V26H21.5V22.5C21.5 19 19.5 16.5 16 16.5Z" fill="currentColor" />
+              <path d="M11 19.5L6.8 14.5L11.5 9.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M21 19.5L25.2 14.5L20.5 9.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span id="hud-exit-label" class="exit-label">Hands on head to exit</span>
+        </button>
+
+        <!-- Chunky Center Score Badges -->
+        <div class="score-bar">
+          <div id="p1-score-badge" class="score-badge p1-badge">
+            <span id="p1-score-val">0</span>
+          </div>
+          <div id="round-pill" class="round-pill">1 / 8</div>
+          <div id="p2-score-badge" class="score-badge p2-badge">
+            <span id="p2-score-val">0</span>
+          </div>
+        </div>
+
+        <!-- Subtle Right Utility Controls -->
+        <div class="hud-actions">
+          <button id="btn-mute-hud" class="icon-btn" title="Sound / صدا">🔊</button>
+          <button id="btn-fs-hud" class="icon-btn" title="Fullscreen / تمام‌صفحه">⛶</button>
+        </div>
+      </header>
+
+      <!-- PATTERN NAME TOAST (subtle pill near bottom during round) -->
+      <div id="pattern-toast" class="pattern-toast hidden"></div>
+
+      <!-- LOADING OVERLAY -->
+      <div id="loading-overlay" class="overlay-backdrop">
+        <div class="glass-card loading-card">
+          <div class="mini-hazard-logo">
+            <span class="hazard-x-mark">✕</span>
+          </div>
+          <h1 class="brand-title" dir="ltr">DODGE THE <span class="accent-x">X!</span></h1>
+          <div class="spinner"></div>
+          <p id="loading-status" class="loading-status">در حال راه‌اندازی دوربین و مدل بینایی ماشین...</p>
+        </div>
+      </div>
+
+      <!-- CAMERA ERROR / FALLBACK OVERLAY -->
+      <div id="camera-error-overlay" class="overlay-backdrop hidden">
+        <div class="glass-card error-card">
+          <div class="error-emoji">📷</div>
+          <h2 id="err-title">دسترسی به دوربین برقرار نشد</h2>
+          <p id="err-desc" class="muted-text">برای بازی واقعی، اجازهٔ دسترسی به وب‌کم را بدهید یا از حالت شبیه‌ساز (دمو) برای تست بازی استفاده کنید.</p>
+          <div class="btn-row">
+            <button id="btn-retry-cam" class="btn btn-primary">تلاش مجدد دوربین</button>
+            <button id="btn-start-demo" class="btn btn-secondary">اجرا در حالت دمو (بدون دوربین)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LOBBY OVERLAY (Floats cleanly over live camera!) -->
+      <div id="lobby-overlay" class="lobby-overlay hidden">
+        <div class="lobby-topbar" dir="ltr">
+          <div class="cv-status-pill" id="cv-status-pill">
+            <span class="dot dot-p1" id="dot-p1"></span>
+            <span class="dot dot-p2" id="dot-p2"></span>
+            <span id="cv-detect-text">Detecting players...</span>
+          </div>
+          <div class="topbar-right">
+            <button id="btn-lang" class="pill-btn">EN / فارسی</button>
+            <button id="btn-settings" class="pill-btn" title="Settings">⚙️</button>
+            <button id="btn-fs-lobby" class="pill-btn" title="Fullscreen">⛶</button>
+          </div>
+        </div>
+
+        <div class="lobby-center">
+          <div class="lobby-card">
+            <div class="lobby-header">
+              <div class="mini-hazard-logo small">
+                <span class="hazard-x-mark">✕</span>
+              </div>
+              <div>
+                <h1 class="brand-title small" dir="ltr">DODGE THE <span class="accent-x">X!</span></h1>
+                <p id="lobby-subtitle" class="lobby-subtitle">از جعبه‌های قرمز فرار کن و داخل کادر بمان!</p>
+              </div>
+            </div>
+
+            <!-- Setup Selectors -->
+            <div class="option-grid">
+              <div class="option-group">
+                <label id="lbl-players">تعداد بازیکن</label>
+                <div class="seg-control" id="seg-players">
+                  <button data-val="1" class="seg-btn">۱ نفره</button>
+                  <button data-val="2" class="seg-btn active">۲ نفره</button>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <label id="lbl-rounds">تعداد راند</label>
+                <div class="seg-control" id="seg-rounds">
+                  <button data-val="5" class="seg-btn">5</button>
+                  <button data-val="8" class="seg-btn active">8</button>
+                  <button data-val="12" class="seg-btn">12</button>
+                  <button data-val="0" class="seg-btn">∞</button>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <label id="lbl-speed">سرعت هر راند</label>
+                <div class="seg-control" id="seg-speed">
+                  <button data-val="4.0" class="seg-btn">آرام</button>
+                  <button data-val="3.0" class="seg-btn active">عادی</button>
+                  <button data-val="2.2" class="seg-btn">سریع</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-actions">
+              <button id="btn-play" class="btn-play">
+                <span class="play-triangle">▶</span>
+                <span id="lbl-play">شروع بازی</span>
+              </button>
+            </div>
+
+            <div class="lobby-tips" id="lobby-tips">
+              <span>🟡 قبل از تمام شدن ۳-۲-۱ از جعبه‌های X قرمز دور شوید</span>
+              <span>🔴 خروج از لبه‌های کادر امتیاز کم می‌کند!</span>
+              <span>🙌 برای خروج در وسط بازی هر دو دست را روی سر بگذارید</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SETTINGS MODAL -->
+      <div id="settings-modal" class="overlay-backdrop hidden">
+        <div class="glass-card settings-card">
+          <div class="modal-head">
+            <h3 id="lbl-settings-title">تنظیمات بازی و دوربین</h3>
+            <button id="btn-close-settings" class="close-x">✕</button>
+          </div>
+          <div class="settings-list">
+            <div class="setting-row">
+              <span id="lbl-set-camera">دوربین ورودی</span>
+              <select id="select-camera" class="select-input"></select>
+            </div>
+            <label class="setting-row toggle-row">
+              <span id="lbl-set-mirror">آینه‌ای کردن تصویر دوربین</span>
+              <input type="checkbox" id="chk-mirror" checked />
+            </label>
+            <label class="setting-row toggle-row">
+              <span id="lbl-set-outlines">نمایش خط دور بدن در حالت زنده</span>
+              <input type="checkbox" id="chk-outlines" checked />
+            </label>
+            <label class="setting-row toggle-row">
+              <span id="lbl-set-voice">شمارش معکوس صوتی (گوینده)</span>
+              <input type="checkbox" id="chk-voice" checked />
+            </label>
+            <div class="setting-row">
+              <span id="lbl-set-bottom">جریمه لبه پایین کادر</span>
+              <select id="select-bottom-edge" class="select-input">
+                <option value="auto">خودکار (تشخیص تمام‌قد)</option>
+                <option value="on">همیشه فعال (تلویزیون)</option>
+                <option value="off">غیرفعال (میز لپ‌تاپ)</option>
+              </select>
+            </div>
+            <label class="setting-row toggle-row">
+              <span id="lbl-set-demo">حالت شبیه‌ساز دمو (بدون دوربین)</span>
+              <input type="checkbox" id="chk-demo" />
+            </label>
+          </div>
+          <div class="engine-meta" id="engine-meta" dir="ltr">MediaPipe PoseLandmarker • Local Offline</div>
+        </div>
+      </div>
+
+      <!-- VICTORY & POLAROID GALLERY OVERLAY -->
+      <div id="victory-overlay" class="overlay-backdrop hidden">
+        <div class="glass-card victory-card">
+          <div class="crown-icon">👑</div>
+          <h2 id="victory-title" class="victory-title">بازیکن ۱ برنده شد!</h2>
+
+          <div class="final-scores-row" dir="ltr">
+            <div id="final-p1-card" class="final-score-pill p1-badge">
+              <span class="final-label" id="final-p1-name">P1</span>
+              <span class="final-num" id="final-p1-num">0</span>
+            </div>
+            <div id="final-p2-card" class="final-score-pill p2-badge">
+              <span class="final-label" id="final-p2-name">P2</span>
+              <span class="final-num" id="final-p2-num">0</span>
+            </div>
+          </div>
+
+          <div class="gallery-header">
+            <span id="lbl-gallery-title">آلبوم عکس‌های پولاروید بازی (برای دانلود روی هر عکس کلیک کنید)</span>
+            <button id="btn-download-collage" class="pill-btn accent-pill">⬇ دانلود کلاژ همه راندها</button>
+          </div>
+
+          <div id="polaroid-gallery" class="polaroid-gallery"></div>
+
+          <div class="btn-row victory-btns">
+            <button id="btn-play-again" class="btn btn-primary">🔄 بازی مجدد</button>
+            <button id="btn-back-lobby" class="btn btn-secondary">🏠 منوی اصلی</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
