@@ -28,26 +28,25 @@ function ensureOffscreen(w, h) {
   }
 }
 
-function getPalm(lm, wristIdx, indexIdx, pinkyIdx) {
+function getPalm(lm, wristIdx, indexIdx, pinkyIdx, thumbIdx) {
   const w = lm[wristIdx];
   const idx = lm[indexIdx];
   const pnk = lm[pinkyIdx];
+  const thm = lm[thumbIdx];
   if (!w) return null;
   const vis = w.visibility ?? 0.8;
-  if (vis < 0.25) return null;
+  if (vis < 0.22) return null;
 
-  // Blend wrist + fingertips to hit the real palm center!
-  if (idx && pnk && (idx.visibility ?? 0) > 0.2 && (pnk.visibility ?? 0) > 0.2) {
-    return {
-      x: w.x * 0.45 + idx.x * 0.30 + pnk.x * 0.25,
-      y: w.y * 0.45 + idx.y * 0.30 + pnk.y * 0.25,
-      vis
-    };
-  }
-  if (idx && (idx.visibility ?? 0) > 0.2) {
-    return { x: w.x * 0.55 + idx.x * 0.45, y: w.y * 0.55 + idx.y * 0.45, vis };
-  }
-  return { x: w.x, y: w.y, vis };
+  // Center directly on the closed fist / palm center (knuckles + thumb weighted over wrist!)
+  let sx = w.x * 0.16;
+  let sy = w.y * 0.16;
+  let wSum = 0.16;
+
+  if (idx && (idx.visibility ?? 0) > 0.18) { sx += idx.x * 0.38; sy += idx.y * 0.38; wSum += 0.38; }
+  if (pnk && (pnk.visibility ?? 0) > 0.18) { sx += pnk.x * 0.31; sy += pnk.y * 0.31; wSum += 0.31; }
+  if (thm && (thm.visibility ?? 0) > 0.18) { sx += thm.x * 0.15; sy += thm.y * 0.15; wSum += 0.15; }
+
+  return { x: sx / wSum, y: sy / wSum, vis };
 }
 
 function getHeadTop(lm) {
@@ -90,10 +89,10 @@ function isHandsOnHead(lm) {
 }
 
 function extractPerson(lm) {
-  const leftHand = getPalm(lm, 15, 19, 17);
-  const rightHand = getPalm(lm, 16, 20, 18);
+  const leftHand = getPalm(lm, 15, 19, 17, 21);
+  const rightHand = getPalm(lm, 16, 20, 18, 22);
   const lHip = lm[23], rHip = lm[24];
-  const hipY = lHip && rHip ? (lHip.y + rHip.y) * 0.5 : 0.85;
+  const hipY = lHip && rHip && (lHip.visibility ?? 0) > 0.35 ? (lHip.y + rHip.y) * 0.5 : 0.96;
   return {
     torsoX: getTorsoX(lm),
     hipY,

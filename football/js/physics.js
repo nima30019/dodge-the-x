@@ -235,8 +235,8 @@ export class FootballPhysics {
     const prevX = pad.x;
     const prevY = pad.y;
 
-    // Snappy exponential spring smoothing (ultra-responsive at 60-144Hz!)
-    const alpha = 1 - Math.exp(-26 * dt);
+    // Ultra-snappy tracking so the paddle stays glued directly on your fist with zero trailing lag!
+    const alpha = 1 - Math.exp(-44 * dt);
     pad.x += (tx - pad.x) * alpha;
     pad.y += (ty - pad.y) * alpha;
     this._clampPaddle(pad, slot);

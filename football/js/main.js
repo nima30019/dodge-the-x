@@ -498,8 +498,7 @@ class FootballDuelApp {
       : null;
 
     if (this.cameraReady) {
-      if (!this.demoMode && !this.vision.workerBusy && now - this.lastVisionTs >= 24) {
-        this.lastVisionTs = now;
+      if (!this.demoMode && !this.vision.workerBusy) {
         this._drawToVisionCanvas();
       }
       this.vision.update(this.visionCanvas, now, {

@@ -101,8 +101,8 @@ export class FootballVision {
   }
 
   /**
-   * Picks the best active palm for a player slot (smartly follows whichever hand is raised
-   * or closer to the puck, with hysteresis so switching hands feels completely natural!).
+   * Picks the best active fist/palm for a player slot using 1:1 DIRECT screen coordinates
+   * so the paddle locks pixel-for-pixel directly on top of your real fist!
    */
   _pickPaddleTarget(person, slot, puckPos) {
     if (!person) return null;
@@ -110,34 +110,24 @@ export class FootballVision {
     const rh = person.rightHand;
     if (!lh && !rh) return null;
 
-    // Ergonomic mapping for 1P vs Bot: map comfortable central camera zone [0.16..0.84]
-    // smoothly across the player's entire Left Half [0.06..0.46] so sitting centered feels awesome!
-    const mapPoint = (h) => {
-      if (this.mode === 'bot' && slot === 0) {
-        const normX = Math.max(0, Math.min(1, (h.x - 0.16) / 0.68));
-        const normY = Math.max(0, Math.min(1, (h.y - 0.12) / 0.76));
-        return {
-          x: 0.065 + normX * 0.405,
-          y: 0.09 + normY * 0.82
-        };
-      }
-      // 2P mode: direct 1:1 mirror mapping!
-      const minX = slot === 0 ? 0.065 : 0.53;
-      const maxX = slot === 0 ? 0.47 : 0.935;
-      return {
-        x: Math.max(minX, Math.min(maxX, h.x)),
-        y: Math.max(0.09, Math.min(0.91, h.y))
-      };
-    };
+    // 1:1 direct screen mapping (clamped cleanly to each player's half of the court!)
+    const minX = slot === 0 ? 0.062 : 0.542;
+    const maxX = slot === 0 ? 0.458 : 0.938;
+    const mapPoint = (h) => ({
+      x: Math.max(minX, Math.min(maxX, h.x)),
+      y: Math.max(0.09, Math.min(0.91, h.y))
+    });
 
-    const lRaised = lh && lh.y < person.hipY + 0.08;
-    const rRaised = rh && rh.y < person.hipY + 0.08;
+    // Prefer a hand that is actually inside this player's half of the court
+    const inHalf = (h) => h && (slot === 0 ? h.x <= 0.55 : h.x >= 0.45) && h.y <= 0.95;
+    const lIn = inHalf(lh);
+    const rIn = inHalf(rh);
 
     let chosen = null;
-    if (lRaised && !rRaised) {
+    if (lIn && !rIn) {
       this.activeHandSide[slot] = 'left';
       chosen = lh;
-    } else if (rRaised && !lRaised) {
+    } else if (rIn && !lIn) {
       this.activeHandSide[slot] = 'right';
       chosen = rh;
     } else if (lh && rh) {
@@ -147,12 +137,11 @@ export class FootballVision {
         const dl = Math.hypot(lm.x - puckPos.x, lm.y - puckPos.y);
         const dr = Math.hypot(rm.x - puckPos.x, rm.y - puckPos.y);
         const cur = this.activeHandSide[slot];
-        // Hysteresis margin (0.09) prevents jitter when both hands are equidistant
-        if (cur === 'left' && dr + 0.09 < dl) this.activeHandSide[slot] = 'right';
-        else if (cur === 'right' && dl + 0.09 < dr) this.activeHandSide[slot] = 'left';
+        if (cur === 'left' && dr + 0.08 < dl) this.activeHandSide[slot] = 'right';
+        else if (cur === 'right' && dl + 0.08 < dr) this.activeHandSide[slot] = 'left';
         chosen = this.activeHandSide[slot] === 'left' ? lh : rh;
       } else {
-        // Default to higher raised hand
+        // Pick whichever hand is raised higher in the frame
         chosen = lh.y < rh.y ? lh : rh;
       }
     } else {
