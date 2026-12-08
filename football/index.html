@@ -18,7 +18,7 @@
 
       <!-- TOP IN-GAME HUD (Zero backdrop-filter for locked 60-144 FPS!) -->
       <header id="game-hud" class="game-hud hidden" dir="ltr">
-        <button id="exit-gesture-btn" class="exit-gesture-pill" title="دست‌ها روی سر به مدت ۱.۵ ثانیه یا کلیک برای خروج">
+        <button id="exit-gesture-btn" class="exit-gesture-pill" title="بازگشت به منوی اصلی (یا دکمه Esc)">
           <span class="exit-icon-ring">
             <svg class="ring-svg" viewBox="0 0 44 44">
               <circle class="ring-bg" cx="22" cy="22" r="19" />
@@ -31,7 +31,7 @@
               <path d="M21 19.5L25.2 14.5L20.5 9.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </span>
-          <span class="exit-label">دست‌ها روی سر برای خروج</span>
+          <span id="exit-label-text" class="exit-label">خروج به منو</span>
         </button>
 
         <div class="score-bar">
@@ -58,9 +58,9 @@
           <div class="emblem-ball">⚽</div>
           <h1 class="brand-title">فوتبال <span class="accent-red">هوایی!</span></h1>
           <div class="spinner"></div>
-          <div class="load-bar"><div id="load-bar-fill" class="load-bar-fill"></div></div>
-          <p id="loading-status" class="loading-status">در حال دسترسی به دوربین و بارگذاری ردیاب دست...</p>
-          <p class="load-hint">فقط بار اول دانلود می‌شود و برای هر ۳ بازی روی دستگاه ذخیره می‌ماند</p>
+          <div class="load-bar hidden" id="load-bar-wrap"><div id="load-bar-fill" class="load-bar-fill"></div></div>
+          <p id="loading-status" class="loading-status">در حال روشن کردن دوربین (بدون نیاز به دانلود مدل!)...</p>
+          <p id="load-hint" class="load-hint hidden">فقط بار اول دانلود می‌شود و روی دستگاه ذخیره می‌ماند</p>
         </div>
       </div>
 
@@ -175,11 +175,15 @@
               <input type="checkbox" id="chk-voice" checked />
             </label>
             <label class="setting-row toggle-row">
+              <span>حالت هوش مصنوعی دقیق (MediaPipe — دانلود ۲۴MB)</span>
+              <input type="checkbox" id="chk-ai" />
+            </label>
+            <label class="setting-row toggle-row">
               <span>حالت شبیه‌ساز دمو (بدون دوربین / کنترل با موس)</span>
               <input type="checkbox" id="chk-demo" />
             </label>
           </div>
-          <div class="engine-meta" id="engine-meta" dir="ltr">MediaPipe Pose Worker • 60-144 FPS</div>
+          <div class="engine-meta" id="engine-meta" dir="ltr">Zero-Download Fast CV Tracker • 60-144 FPS</div>
         </div>
       </div>
 
