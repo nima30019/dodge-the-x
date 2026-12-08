@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>قِرِش بده! | GHERESH BEDE — بازی رقص و بینایی ماشین</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <div id="stage-wrap" class="stage-wrap">
+      <!-- Layer 1: Hardware-composited mirrored live webcam (ZERO per-frame Canvas copy!) -->
+      <video id="webcam" class="stage-video mirrored" playsinline autoplay muted></video>
+      <!-- Layer 2: Transparent 60-144 FPS neon collectibles, equalizer & AR crown canvas -->
+      <canvas id="game-canvas" class="stage-layer" width="1280" height="720"></canvas>
+
+      <!-- TOP IN-GAME HUD (Zero backdrop-filter for locked 60-144 FPS!) -->
+      <header id="game-hud" class="game-hud hidden" dir="ltr">
+        <button id="exit-gesture-btn" class="exit-gesture-pill" title="دست‌ها روی سر ۱.۵ ثانیه یا کلیک برای خروج">
+          <span class="exit-icon-ring">
+            <svg class="ring-svg" viewBox="0 0 44 44">
+              <circle class="ring-bg" cx="22" cy="22" r="19" />
+              <circle id="exit-ring-progress" class="ring-fg" cx="22" cy="22" r="19" />
+            </svg>
+            <svg class="pose-icon" viewBox="0 0 32 32" fill="none">
+              <circle cx="16" cy="11" r="4.2" fill="currentColor" />
+              <path d="M16 16.5C12.5 16.5 10.5 19 10.5 22.5V26H21.5V22.5C21.5 19 19.5 16.5 16 16.5Z" fill="currentColor" />
+              <path d="M11 19.5L6.8 14.5L11.5 9.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M21 19.5L25.2 14.5L20.5 9.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="exit-label">دست‌ها روی سر برای خروج</span>
+        </button>
+
+        <div class="score-bar">
+          <div class="player-hud-col">
+            <div id="p1-score-badge" class="score-badge p1-badge">
+              <span class="badge-tag">بازیکن ۱</span>
+              <span id="p1-score-val">۰</span>
+            </div>
+            <div id="p1-combo-pill" class="combo-pill hidden">کمبو ۲×</div>
+          </div>
+
+          <div id="diff-pill" class="diff-pill">مساوی!</div>
+
+          <div id="p2-hud-col" class="player-hud-col">
+            <div id="p2-score-badge" class="score-badge p2-badge">
+              <span class="badge-tag">بازیکن ۲</span>
+              <span id="p2-score-val">۰</span>
+            </div>
+            <div id="p2-combo-pill" class="combo-pill hidden">کمبو ۲×</div>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-mute-hud" class="icon-btn" title="صدا">🔊</button>
+          <button id="btn-fs-hud" class="icon-btn" title="تمام‌صفحه">⛶</button>
+        </div>
+      </header>
+
+      <!-- BOTTOM SONG TIMELINE BAR (During Playing) -->
+      <div id="song-footer" class="song-footer hidden">
+        <div class="song-progress-wrap">
+          <span id="hud-song-name" class="hud-song-name">بندری جنوبی 🥁</span>
+          <div class="progress-track">
+            <div id="song-progress-fill" class="progress-fill"></div>
+          </div>
+          <span id="hud-time-left" class="hud-time-left">۰۱:۰۵</span>
+        </div>
+      </div>
+
+      <!-- LOADING OVERLAY -->
+      <div id="loading-overlay" class="overlay-backdrop">
+        <div class="glass-card loading-card">
+          <div class="emblem-party">💃</div>
+          <h1 class="brand-title">قِرِش <span class="accent-pink">بده!</span></h1>
+          <p class="slogan-text">«قِرِش بده، جمعش کن، ببر!»</p>
+          <div class="spinner"></div>
+          <p id="loading-status" class="loading-status">در حال دسترسی به دوربین و بارگذاری ردیاب بدن...</p>
+        </div>
+      </div>
+
+      <!-- CAMERA ERROR / FALLBACK OVERLAY -->
+      <div id="camera-error-overlay" class="overlay-backdrop hidden">
+        <div class="glass-card error-card">
+          <div class="error-emoji">📷</div>
+          <h2>دسترسی به دوربین برقرار نشد</h2>
+          <p class="muted-text">برای رقص و جمع‌آوری آیتم با دوربین، دسترسی وب‌کم را تایید کنید یا برای تست، حالت شبیه‌ساز دمو را اجرا نمایید.</p>
+          <div class="btn-row">
+            <button id="btn-retry-cam" class="btn btn-primary">تلاش مجدد دوربین</button>
+            <button id="btn-start-demo" class="btn btn-secondary">اجرا در حالت دمو (بدون دوربین)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- HOME LOBBY OVERLAY -->
+      <div id="lobby-overlay" class="lobby-overlay hidden">
+        <div class="lobby-topbar" dir="ltr">
+          <div class="cv-status-pill">
+            <span class="dot dot-p1" id="dot-p1"></span>
+            <span class="dot dot-p2" id="dot-p2"></span>
+            <span id="cv-detect-text">در انتظار ورود بازیکنان به کادر دوربین...</span>
+          </div>
+          <div class="topbar-right">
+            <button id="btn-guide" class="pill-btn">❓ راهنما</button>
+            <button id="btn-songs" class="pill-btn accent-pill">🎵 انتخاب آهنگ</button>
+            <button id="btn-settings" class="pill-btn">⚙️ تنظیمات</button>
+            <button id="btn-fs-lobby" class="pill-btn" title="تمام‌صفحه">⛶</button>
+          </div>
+        </div>
+
+        <div class="lobby-center">
+          <div class="lobby-card">
+            <div class="lobby-header">
+              <div class="emblem-party small">💃</div>
+              <div class="header-text">
+                <h1 class="brand-title small">قِرِش <span class="accent-pink">بده!</span></h1>
+                <p class="lobby-subtitle">قِرِش بده، جمعش کن، ببر! • آهنگ فعلی: <strong id="lobby-track-label">بندری جنوبی 🥁</strong></p>
+              </div>
+            </div>
+
+            <div class="option-grid">
+              <div class="option-group">
+                <label>حالت بازی</label>
+                <div class="seg-control" id="seg-mode">
+                  <button data-val="2p" class="seg-btn active">دونفره رقابتی 👥</button>
+                  <button data-val="1p" class="seg-btn">تک‌نفره 💃</button>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <label>سختی بازی</label>
+                <div class="seg-control" id="seg-diff">
+                  <button data-val="easy" class="seg-btn">آسان</button>
+                  <button data-val="normal" class="seg-btn active">متوسط</button>
+                  <button data-val="hard" class="seg-btn">حرفه‌ای</button>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <label>مدت راند</label>
+                <div class="seg-control" id="seg-dur">
+                  <button data-val="45" class="seg-btn">۴۵ ثانیه</button>
+                  <button data-val="65" class="seg-btn active">۶۵ ثانیه</button>
+                  <button data-val="90" class="seg-btn">۹۰ ثانیه</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-actions">
+              <button id="btn-play" class="btn-play">
+                <span>▶</span>
+                <span>شروع بازی!</span>
+              </button>
+            </div>
+
+            <div class="lobby-tips">
+              <span>💃 با رقصیدن و حرکت واقعی کل بدن آیتم‌ها را جمع کن</span>
+              <span>🎵 ضربه‌های روی ریتم + تنوع حرکت امتیاز اضافه دارند</span>
+              <span>👑 بازیکن پیشتاز تاج طلایی زنده می‌گیرد!</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SONG SELECT MODAL (Built-in Bandari/Shad Tracks + Custom MP3 Analyzer!) -->
+      <div id="songs-modal" class="overlay-backdrop hidden">
+        <div class="glass-card songs-card">
+          <div class="modal-head">
+            <h3>🎵 انتخاب آهنگ و تحلیل ریتم</h3>
+            <button id="btn-close-songs" class="close-x">✕</button>
+          </div>
+          <div id="track-list" class="track-list"></div>
+
+          <div class="upload-box">
+            <label for="input-custom-audio" class="btn-upload">
+              📁 انتخاب آهنگ دلخواه از سیستم (MP3 / WAV — مثل بندری و سندی!)
+            </label>
+            <input type="file" id="input-custom-audio" accept="audio/*" class="hidden" />
+            <p id="custom-audio-status" class="upload-hint">آهنگ به‌صورت کاملاً محلی در مرورگر تحلیل BPM و انرژی می‌شود و جایی آپلود نمی‌شود.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- GUIDE MODAL -->
+      <div id="guide-modal" class="overlay-backdrop hidden">
+        <div class="glass-card guide-card">
+          <div class="modal-head">
+            <h3>❓ راهنمای بازی «قِرِش بده!»</h3>
+            <button id="btn-close-guide" class="close-x">✕</button>
+          </div>
+          <div class="guide-items">
+            <div class="g-item"><span>🪙</span><div><strong>سکه طلایی</strong><small>۱۰ امتیاز — ریتم پایه</small></div></div>
+            <div class="g-item"><span>💎</span><div><strong>الماس</strong><small>۲۵ امتیاز — سرعت و تحرک</small></div></div>
+            <div class="g-item"><span>⚡</span><div><strong>کریستال انرژی</strong><small>۵۰ امتیاز — اوج موسیقی</small></div></div>
+            <div class="g-item"><span>🌟</span><div><strong>ستاره ویژه</strong><small>۷۵ امتیاز — طلایی و کمیاب</small></div></div>
+            <div class="g-item"><span>🔥</span><div><strong>گوی ضریب ۲×</strong><small>۸ ثانیه دو برابر شدن تمام امتیازها!</small></div></div>
+          </div>
+          <ul class="guide-rules">
+            <li>صفحه به دو نیمه تقسیم می‌شود: چپ برای <strong>بازیکن ۱</strong> و راست برای <strong>بازیکن ۲</strong> با فرصت کاملاً برابر و متقارن.</li>
+            <li><strong>قانون طلایی:</strong> اگر بی‌حرکت بایستید آیتم جمع نمی‌شود! کل بدن (سر، دست‌ها، شانه، کمر و پاها) امتیاز می‌گیرد.</li>
+            <li>جمع‌آوری پیاپی آیتم‌ها <strong>کمبو ۲×، ۳× و ۴×</strong> می‌سازد؛ جمع‌آوری روی ضرب آهنگ امتیاز <strong>روی ریتم</strong> می‌دهد.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- SETTINGS MODAL -->
+      <div id="settings-modal" class="overlay-backdrop hidden">
+        <div class="glass-card settings-card">
+          <div class="modal-head">
+            <h3>⚙️ تنظیمات بازی و دوربین</h3>
+            <button id="btn-close-settings" class="close-x">✕</button>
+          </div>
+          <div class="settings-list">
+            <div class="setting-row">
+              <span>دوربین ورودی</span>
+              <select id="select-camera" class="select-input"></select>
+            </div>
+            <label class="setting-row toggle-row">
+              <span>آینه‌ای کردن تصویر دوربین</span>
+              <input type="checkbox" id="chk-mirror" checked />
+            </label>
+            <div class="setting-row">
+              <span>صدای موسیقی</span>
+              <input type="range" id="rng-music" min="0" max="100" value="75" class="range-input" />
+            </div>
+            <div class="setting-row">
+              <span>صدای افکت‌ها</span>
+              <input type="range" id="rng-sfx" min="0" max="100" value="85" class="range-input" />
+            </div>
+            <div class="setting-row">
+              <span>تعداد آیتم‌ها</span>
+              <select id="select-density" class="select-input">
+                <option value="0.75">کمتر (خلوت)</option>
+                <option value="1.0" selected>متعادل (پیشنهادی)</option>
+                <option value="1.35">زیاد (پرهیجان!)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <span>حساسیت برخورد بدن</span>
+              <select id="select-hitscale" class="select-input">
+                <option value="0.9">دقیق</option>
+                <option value="1.05" selected>استاندارد</option>
+                <option value="1.25">بالا (راحت‌تر)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <span>شدت افکت‌های بصری</span>
+              <select id="select-vfx" class="select-input">
+                <option value="0.5">کم</option>
+                <option value="1.0" selected>عادی</option>
+                <option value="1.4">پرانرژی</option>
+              </select>
+            </div>
+            <label class="setting-row toggle-row">
+              <span>گوینده فارسی</span>
+              <input type="checkbox" id="chk-voice" checked />
+            </label>
+            <label class="setting-row toggle-row">
+              <span>نمایش اسکلت و نقاط بدن (Debug)</span>
+              <input type="checkbox" id="chk-debug" />
+            </label>
+            <label class="setting-row toggle-row">
+              <span>حالت شبیه‌ساز دمو (بدون دوربین)</span>
+              <input type="checkbox" id="chk-demo" />
+            </label>
+          </div>
+          <div class="engine-meta" id="engine-meta" dir="ltr">MediaPipe Pose Worker • 60-144 FPS</div>
+        </div>
+      </div>
+
+      <!-- LIVE AR VICTORY BANNER (Leaves top camera open for Live Royal Crown!) -->
+      <div id="victory-bar" class="victory-bar hidden">
+        <div class="victory-card">
+          <div class="victory-head">
+            <span class="victory-crown">👑</span>
+            <div>
+              <h2 id="victory-title">بازیکن ۱ — پادشاه قِر!</h2>
+              <p id="victory-sub" class="victory-sub">رقابت فوق‌العاده‌ای بود!</p>
+            </div>
+          </div>
+
+          <div class="victory-stats-grid" dir="ltr">
+            <div class="v-player-box p1-box">
+              <div class="v-name">بازیکن ۱</div>
+              <div id="v-p1-score" class="v-big-score">۰</div>
+              <div id="v-p1-meta" class="v-meta" dir="rtl">۰ آیتم • بیشترین کمبو: ۰</div>
+            </div>
+            <div id="v-p2-box" class="v-player-box p2-box">
+              <div class="v-name">بازیکن ۲</div>
+              <div id="v-p2-score" class="v-big-score">۰</div>
+              <div id="v-p2-meta" class="v-meta" dir="rtl">۰ آیتم • بیشترین کمبو: ۰</div>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-play-again" class="btn btn-primary">🔄 بازی مجدد</button>
+            <button id="btn-victory-songs" class="btn btn-secondary">🎵 تغییر آهنگ</button>
+            <button id="btn-back-lobby" class="btn btn-secondary">🏠 منوی اصلی</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

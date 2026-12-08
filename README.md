@@ -16,8 +16,9 @@ Move, crouch, lean, and jump in front of your webcam to dodge yellow-black hazar
 ## 🚀 Play Online (GitHub Pages)
 - **Dodge the X! (جاخالی از ایکس):** https://nima30019.github.io/dodge-the-x/
 - **فوتبال هوایی! (Puck Duel — 1P vs Bot & 2P, 100% Persian):** https://nima30019.github.io/dodge-the-x/football/
+- **قِرِش بده! (Gheresh Bede — 2P Competitive Dance AR Game, 100% Persian):** https://nima30019.github.io/dodge-the-x/gheresh/
 
-Open either link on any laptop, PC, or mobile browser and allow camera access (`HTTPS` is required by browsers for webcam access).
+Open any link on any laptop, PC, or mobile browser and allow camera access (`HTTPS` is required by browsers for webcam access).
 
 > Tip: Append `?demo=1` to the URL to preview in Demo Simulator mode without a webcam.
 
