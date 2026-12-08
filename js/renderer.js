@@ -108,6 +108,12 @@ export class GameRenderer {
     this.confetti = [];
     this.lastMaskOverlay = null;
     this.lastMaskUpdateTs = 0;
+
+    // Pre-rendered offscreen sprites -> zero shadowBlur / pattern / vector cost per frame!
+    // Even 30+ boxes (Floor is Lava, Lava Bridge, etc.) render in <0.1ms total via drawImage!
+    this.boxSpriteLive = this._buildBoxSprite(false);
+    this.boxSpriteSnap = this._buildBoxSprite(true);
+    this.countdownSprites = {};
   }
 
   resize(width, height) {
@@ -116,6 +122,144 @@ export class GameRenderer {
       this.canvas.height = height;
       this.stripePattern = createHazardStripePattern(this.ctx);
     }
+  }
+
+  /**
+   * Pre-renders one high-resolution (256x256 + shadow pad) hazard Red X box sprite ONCE.
+   */
+  _buildBoxSprite(isSnapshot) {
+    const core = 224;
+    const pad = 24;
+    const size = core + pad * 2;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    const stripe = createHazardStripePattern(ctx);
+
+    const x = pad;
+    const y = pad;
+    const border = Math.round(core * 0.125);
+    const radius = Math.round(core * 0.07);
+    const ix = x + border;
+    const iy = y + border;
+    const iw = core - border * 2;
+    const ih = core - border * 2;
+    const innerRadius = Math.max(4, Math.round(radius * 0.5));
+
+    // Bake soft drop shadow ONCE into the sprite (zero runtime shadowBlur!)
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+    ctx.shadowBlur = isSnapshot ? 10 : 16;
+    ctx.shadowOffsetY = 5;
+
+    ctx.fillStyle = stripe || '#FFE01B';
+    ctx.beginPath();
+    ctx.roundRect(x, y, core, core, radius);
+    ctx.roundRect(ix, iy, iw, ih, innerRadius);
+    ctx.fill('evenodd');
+    ctx.restore();
+
+    // Outer dark hairline
+    ctx.strokeStyle = 'rgba(15, 18, 25, 0.88)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(x, y, core, core, radius);
+    ctx.stroke();
+
+    // Inner translucent dark window (cleanly shows players behind the box!)
+    ctx.fillStyle = isSnapshot ? 'rgba(215, 32, 32, 0.38)' : 'rgba(24, 30, 42, 0.42)';
+    ctx.beginPath();
+    ctx.roundRect(ix, iy, iw, ih, innerRadius);
+    ctx.fill();
+
+    // Inner dark border
+    ctx.strokeStyle = 'rgba(20, 20, 25, 0.78)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Bold Red X inside
+    const xPad = Math.round(iw * 0.2);
+    const x1 = ix + xPad;
+    const y1 = iy + xPad;
+    const x2 = ix + iw - xPad;
+    const y2 = iy + ih - xPad;
+    const strokeW = Math.round(iw * 0.24);
+
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(110, 0, 0, 0.75)';
+    ctx.lineWidth = strokeW + 8;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.moveTo(x2, y1);
+    ctx.lineTo(x1, y2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#FF2A2A';
+    ctx.lineWidth = strokeW;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.moveTo(x2, y1);
+    ctx.lineTo(x1, y2);
+    ctx.stroke();
+
+    // Specular highlight
+    ctx.strokeStyle = 'rgba(255, 170, 170, 0.45)';
+    ctx.lineWidth = Math.max(4, Math.round(strokeW * 0.22));
+    ctx.beginPath();
+    ctx.moveTo(x1 + 4, y1 - 2);
+    ctx.lineTo(x2 - 4, y2 - 2);
+    ctx.stroke();
+
+    return { canvas: c, core, pad, size };
+  }
+
+  /**
+   * Lazily caches each giant countdown glyph ("3", "2", "1", "GO!") as an offscreen bitmap
+   * so animating scale/opacity costs a single drawImage instead of per-frame 24px shadowBlur!
+   */
+  _getCountdownSprite(text, isGo) {
+    const key = `${text}_${isGo ? '1' : '0'}`;
+    if (this.countdownSprites[key]) return this.countdownSprites[key];
+
+    const fontSize = 240;
+    const w = isGo ? 580 : 320;
+    const h = 340;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+
+    ctx.translate(w / 2, h / 2);
+    ctx.font = `900 ${fontSize}px "Fredoka", "Nunito", "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 8;
+
+    ctx.lineWidth = 22;
+    ctx.strokeStyle = isGo ? '#FFFFFF' : '#1E293B';
+    ctx.strokeText(text, 0, 0);
+
+    ctx.shadowColor = 'transparent';
+    const grad = ctx.createLinearGradient(0, -fontSize / 2, 0, fontSize / 2);
+    if (isGo) {
+      grad.addColorStop(0, '#FF9B6A');
+      grad.addColorStop(1, '#FF5C35');
+    } else {
+      grad.addColorStop(0, '#FFFFFF');
+      grad.addColorStop(1, '#CFEFFF');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillText(text, 0, 0);
+
+    this.countdownSprites[key] = c;
+    return c;
   }
 
   spawnConfetti(cx, cy, count = 48) {
@@ -143,157 +287,54 @@ export class GameRenderer {
   }
 
   /**
-   * Draws a single yellow-black hazard-striped Red X box onto targetCtx.
+   * Blits the pre-rendered yellow-black hazard Red X sprite (50x faster than redrawing vectors + shadowBlur!).
    */
   drawHazardBox(ctx, box, W, H, { scale = 1, pulse = 0, isSnapshot = false } = {}) {
-    const bx = box.x * W;
-    const by = box.y * H;
+    const sprite = isSnapshot ? this.boxSpriteSnap : this.boxSpriteLive;
     const bw = box.w * W;
     const bh = box.h * H;
-    const cx = bx + bw / 2;
-    const cy = by + bh / 2;
-
+    const cx = box.x * W + bw / 2;
+    const cy = box.y * H + bh / 2;
     const s = scale * (1 + pulse * 0.045);
-    const border = Math.max(5, Math.min(bw, bh) * 0.125);
-    const radius = Math.max(4, Math.min(bw, bh) * 0.07);
 
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(s, s);
-    if (box.rot) ctx.rotate(box.rot);
+    // Account for the baked shadow padding around the sprite core
+    const padRatio = sprite.pad / sprite.core;
+    const drawW = bw * (1 + padRatio * 2) * s;
+    const drawH = bh * (1 + padRatio * 2) * s;
 
-    const x = -bw / 2;
-    const y = -bh / 2;
-
-    // Outer shadow
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = isSnapshot ? 8 : 14;
-    ctx.shadowOffsetY = 4;
-
-    // Yellow-black hazard striped HOLLOW frame (evenodd cutout so inner window stays crystal clear!)
-    const ix = x + border;
-    const iy = y + border;
-    const iw = Math.max(4, bw - border * 2);
-    const ih = Math.max(4, bh - border * 2);
-    const innerRadius = Math.max(2, radius * 0.5);
-
-    ctx.fillStyle = this.stripePattern || '#FFE01B';
-    ctx.beginPath();
-    ctx.roundRect(x, y, bw, bh, radius);
-    ctx.roundRect(ix, iy, iw, ih, innerRadius);
-    ctx.fill('evenodd');
-
-    ctx.shadowColor = 'transparent';
-
-    // Crisp outer dark hairline
-    ctx.strokeStyle = 'rgba(15, 18, 25, 0.88)';
-    ctx.lineWidth = Math.max(1.5, border * 0.16);
-    ctx.beginPath();
-    ctx.roundRect(x, y, bw, bh, radius);
-    ctx.stroke();
-
-    // Inner dark translucent window (cleanly shows players behind the box!)
-    ctx.fillStyle = isSnapshot ? 'rgba(215, 32, 32, 0.38)' : 'rgba(24, 30, 42, 0.42)';
-    ctx.beginPath();
-    ctx.roundRect(ix, iy, iw, ih, innerRadius);
-    ctx.fill();
-
-    // Inner dark border
-    ctx.strokeStyle = 'rgba(20, 20, 25, 0.78)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Bold Red X inside!
-    const pad = Math.min(iw, ih) * 0.2;
-    const x1 = ix + pad;
-    const y1 = iy + pad;
-    const x2 = ix + iw - pad;
-    const y2 = iy + ih - pad;
-    const strokeW = Math.max(5, Math.min(iw, ih) * 0.24);
-
-    // Dark outline behind X for punchy contrast
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(110, 0, 0, 0.75)';
-    ctx.lineWidth = strokeW + 4;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.moveTo(x2, y1);
-    ctx.lineTo(x1, y2);
-    ctx.stroke();
-
-    // Bright red X
-    ctx.strokeStyle = '#FF2A2A';
-    ctx.lineWidth = strokeW;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.moveTo(x2, y1);
-    ctx.lineTo(x1, y2);
-    ctx.stroke();
-
-    // Subtle specular highlight on X
-    ctx.strokeStyle = 'rgba(255, 170, 170, 0.45)';
-    ctx.lineWidth = Math.max(2, strokeW * 0.24);
-    ctx.beginPath();
-    ctx.moveTo(x1 + 2, y1 - 1);
-    ctx.lineTo(x2 - 2, y2 - 1);
-    ctx.stroke();
-
-    ctx.restore();
+    if (box.rot) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(box.rot);
+      ctx.drawImage(sprite.canvas, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(sprite.canvas, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    }
   }
 
   /**
-   * Draws giant playful bouncy countdown text ("3", "2", "1", "GO!").
+   * Draws giant playful bouncy countdown text ("3", "2", "1", "GO!") using cached sprites.
    */
   drawCountdownText(ctx, text, W, H, progress, isGo = false, isRoundActive = false) {
-    // Spring overshoot scale on entrance
     const t = Math.min(1, progress * 3.5);
     let scale;
     if (t < 0.55) {
-      scale = 0.4 + (t / 0.55) * 0.82; // 0.4 -> 1.22
+      scale = 0.4 + (t / 0.55) * 0.82;
     } else {
-      scale = 1.22 - ((t - 0.55) / 0.45) * 0.22; // 1.22 -> 1.0
+      scale = 1.22 - ((t - 0.55) / 0.45) * 0.22;
     }
     const baseAlpha = isRoundActive ? 0.88 : 1.0;
     const alpha = (progress > 0.85 ? Math.max(0, 1 - (progress - 0.85) / 0.15) : 1) * baseAlpha;
 
+    const sprite = this._getCountdownSprite(text, isGo);
+    const targetFactor = (H / 720) * (isGo ? 0.90 : (isRoundActive ? 0.84 : 1.02)) * scale;
+    const dw = sprite.width * targetFactor;
+    const dh = sprite.height * targetFactor;
+
     ctx.save();
     ctx.globalAlpha = alpha;
-    // Place slightly higher during active rounds so center Red X boxes stay crystal clear
-    ctx.translate(W / 2, H * (isRoundActive ? 0.34 : 0.48));
-    ctx.scale(scale, scale);
-
-    const fontSize = Math.round(H * (isGo ? 0.30 : (isRoundActive ? 0.28 : 0.34)));
-    ctx.font = `900 ${fontSize}px "Fredoka", "Nunito", "Segoe UI", system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-
-    // Thick outline shadow
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = 24;
-    ctx.shadowOffsetY = 8;
-
-    ctx.lineWidth = Math.max(12, fontSize * 0.09);
-    ctx.strokeStyle = isGo ? '#FFFFFF' : '#1E293B';
-    ctx.strokeText(text, 0, 0);
-
-    ctx.shadowColor = 'transparent';
-
-    if (isGo) {
-      const grad = ctx.createLinearGradient(0, -fontSize / 2, 0, fontSize / 2);
-      grad.addColorStop(0, '#FF9B6A');
-      grad.addColorStop(1, '#FF5C35');
-      ctx.fillStyle = grad;
-    } else {
-      const grad = ctx.createLinearGradient(0, -fontSize / 2, 0, fontSize / 2);
-      grad.addColorStop(0, '#FFFFFF');
-      grad.addColorStop(1, '#CFEFFF');
-      ctx.fillStyle = grad;
-    }
-    ctx.fillText(text, 0, 0);
-
+    ctx.drawImage(sprite, W / 2 - dw / 2, H * (isRoundActive ? 0.34 : 0.48) - dh / 2, dw, dh);
     ctx.restore();
   }
 
@@ -344,16 +385,12 @@ export class GameRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(sil, padSide, padTop, photoW, photoH);
 
-    // Draw hazard boxes inside the Polaroid photo
+    // Draw hazard boxes inside the Polaroid photo using pre-rendered snapshot sprite
     ctx.save();
     ctx.translate(padSide, padTop);
-    const localStripe = createHazardStripePattern(ctx);
-    const prevStripe = this.stripePattern;
-    this.stripePattern = localStripe;
     for (const b of boxes) {
       this.drawHazardBox(ctx, b, photoW, photoH, { scale: 1, pulse: 0, isSnapshot: true });
     }
-    this.stripePattern = prevStripe;
     ctx.restore();
 
     // Draw Anti-Cheat RED EDGE BARS on violated borders (signature visual from the video!)

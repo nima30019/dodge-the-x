@@ -828,7 +828,7 @@ class DodgeTheXApp {
           allowExitGesture: inActiveGame,
           currentBoxes: this.phase === 'ROUND_ACTIVE' && this.currentPattern ? this.currentPattern.boxes : []
         });
-      } else if (!this.vision.workerBusy && (this.phase !== 'SNAPSHOT' || now - this.lastVisionTs >= 180)) {
+      } else if (!this.vision.workerBusy && (now - this.lastVisionTs >= (this.phase === 'SNAPSHOT' ? 180 : 55))) {
         this.lastVisionTs = now;
         this._drawToCanvas(this.visionCtx, this.visionCanvas.width, this.visionCanvas.height);
         const needMasks = this.showLiveOutlines && this.phase !== 'SNAPSHOT';
