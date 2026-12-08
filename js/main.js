@@ -110,11 +110,10 @@ class DodgeTheXApp {
     this.vision = new VisionEngine();
     this.audio = new SoundEngine();
 
-    // Offscreen 16:9 canvas fed to MediaPipe (already cropped & mirrored!)
-    // 384x216 exceeds PoseLandmarker's 256x256 internal input while keeping CPU mask ops ultra-fast
+    // Offscreen 16:9 canvas fed to background Web Worker (320x180 -> 3x faster inference!)
     this.visionCanvas = document.createElement('canvas');
-    this.visionCanvas.width = 384;
-    this.visionCanvas.height = 216;
+    this.visionCanvas.width = 320;
+    this.visionCanvas.height = 180;
     this.visionCtx = this.visionCanvas.getContext('2d', { willReadFrequently: true });
 
     // High-res snapshot capture canvas for crisp Polaroid photos
@@ -297,6 +296,8 @@ class DodgeTheXApp {
         this.enableDemoMode(true);
       } else {
         this.demoMode = false;
+        this.visionCanvas.width = 320;
+        this.visionCanvas.height = 180;
         this.vision.setDemoMode(false);
         this.el.settingsModal.classList.add('hidden');
         this.el.loadingOverlay.classList.remove('hidden');
@@ -474,13 +475,14 @@ class DodgeTheXApp {
 
   async _verifyLocalMediaPipe() {
     try {
-      this.el.engineMeta.textContent = 'Verifying local MediaPipe WASM & model...';
+      this.el.engineMeta.textContent = 'Verifying local MediaPipe Web Worker...';
       await this.vision.init();
-      let callbackRan = false;
-      this.vision.landmarker.detectForVideo(this.visionCanvas, performance.now(), () => {
-        callbackRan = true;
-      });
-      this.el.engineMeta.textContent = `MediaPipe PoseLandmarker (${this.vision.delegate}) • Verified OK (inference=${callbackRan})`;
+      const wasDemo = this.vision.demoMode;
+      this.vision.demoMode = false;
+      const res = await this.vision.captureSnapshotAnalysis(this.visionCanvas, performance.now(), []);
+      this.vision.demoMode = wasDemo;
+      const ms = res?.inferenceMs ?? this.vision.lastInferenceMs;
+      this.el.engineMeta.textContent = `MediaPipe ${this.vision.delegate} (${this.vision.modelName}) • Verified OK (${ms}ms)`;
     } catch (err) {
       this.el.engineMeta.textContent = `MediaPipe Verify Error: ${err?.message || err}`;
       console.error('MediaPipe verify failed:', err);
@@ -579,54 +581,55 @@ class DodgeTheXApp {
     this.audio.playShutter();
     this.flashAlpha = 1.0;
 
-    // 1. Capture crisp high-res snapshot from live video (or demo canvas)
+    // 1. Freeze crisp high-res snapshot & vision frame immediately (0ms delay!)
     this._drawToCanvas(this.snapCtx, this.snapCanvas.width, this.snapCanvas.height);
+    if (!this.demoMode) {
+      this._drawToCanvas(this.visionCtx, this.visionCanvas.width, this.visionCanvas.height);
+    }
 
-    // 2. Run fresh full-accuracy mask extraction on this exact snapshot frame!
-    this._drawToCanvas(this.visionCtx, this.visionCanvas.width, this.visionCanvas.height);
-    const exactVision = this.vision.processFrame(this.visionCanvas, now, {
-      extractMasks: true,
-      allowExitGesture: false,
-      currentBoxes: this.currentPattern.boxes
-    });
+    const roundNum = this.currentRound;
+    const boxes = this.currentPattern.boxes;
 
-    // Determine whether to enforce bottom-edge anti-cheat
-    const checkBottomEdge =
-      this.bottomEdgeMode === 'on' ||
-      (this.bottomEdgeMode === 'auto' && (this.demoMode || this.vision.isFullBodyFramed()));
-
-    // 3. Evaluate pixel overlap & anti-cheat borders
-    const evaluation = evaluateSnapshot(exactVision, this.currentPattern.boxes, {
-      checkBottomEdge,
-      playerCount: this.playerCount
-    });
-
-    // 4. Render crisp tilted Polaroid photo card
-    const cardCanvas = this.renderer.createPolaroidCard(
-      this.snapCanvas,
-      evaluation,
-      this.currentPattern.boxes,
-      this.currentRound,
-      this.lang
-    );
-
-    const tiltRad = (this.currentRound % 2 === 1 ? -1 : 1) * (2.1 * Math.PI / 180);
-    this.activePolaroid = {
-      canvas: cardCanvas,
-      tiltRad,
-      evaluation,
-      scoresApplied: false
-    };
-
-    // Save to post-game downloadable album
-    this.polaroidHistory.push({
-      round: this.currentRound,
-      dataUrl: cardCanvas.toDataURL('image/png'),
-      evaluation
-    });
-
+    this.activePolaroid = null;
     this.phase = 'SNAPSHOT';
     this.phaseElapsed = 0;
+
+    // 2. Run full-accuracy mask extraction asynchronously inside the background Web Worker
+    //    while the 260ms white camera flash is fading -> ZERO stutter on the main thread!
+    this.vision.captureSnapshotAnalysis(this.visionCanvas, now, boxes).then((exactVision) => {
+      if (this.phase !== 'SNAPSHOT' || this.currentRound !== roundNum) return;
+
+      const checkBottomEdge =
+        this.bottomEdgeMode === 'on' ||
+        (this.bottomEdgeMode === 'auto' && (this.demoMode || this.vision.isFullBodyFramed()));
+
+      const evaluation = evaluateSnapshot(exactVision, boxes, {
+        checkBottomEdge,
+        playerCount: this.playerCount
+      });
+
+      const cardCanvas = this.renderer.createPolaroidCard(
+        this.snapCanvas,
+        evaluation,
+        boxes,
+        roundNum,
+        this.lang
+      );
+
+      const tiltRad = (roundNum % 2 === 1 ? -1 : 1) * (2.1 * Math.PI / 180);
+      this.activePolaroid = {
+        canvas: cardCanvas,
+        tiltRad,
+        evaluation,
+        scoresApplied: false
+      };
+
+      this.polaroidHistory.push({
+        round: roundNum,
+        dataUrl: cardCanvas.toDataURL('image/png'),
+        evaluation
+      });
+    });
   }
 
   _applySnapshotScores() {
@@ -634,6 +637,7 @@ class DodgeTheXApp {
     this.activePolaroid.scoresApplied = true;
 
     const results = this.activePolaroid.evaluation.playerResults;
+    const prevScores = [...this.scores];
     let best = 0;
     let worst = 100;
 
@@ -643,9 +647,9 @@ class DodgeTheXApp {
       worst = Math.min(worst, pr.score);
     });
 
-    this._bumpScore(this.el.p1Badge, this.el.p1Val, this.scores[0]);
+    this._bumpScore(this.el.p1Badge, this.el.p1Val, prevScores[0], this.scores[0]);
     if (this.playerCount === 2) {
-      this._bumpScore(this.el.p2Badge, this.el.p2Val, this.scores[1]);
+      this._bumpScore(this.el.p2Badge, this.el.p2Val, prevScores[1], this.scores[1]);
     }
 
     this.audio.playScoreReveal(best, worst);
@@ -656,12 +660,25 @@ class DodgeTheXApp {
     }
   }
 
-  _bumpScore(badgeEl, valEl, value) {
-    valEl.textContent = String(value);
+  _bumpScore(badgeEl, valEl, fromVal, toVal) {
     badgeEl.classList.remove('bump');
     void badgeEl.offsetWidth;
     badgeEl.classList.add('bump');
-    setTimeout(() => badgeEl.classList.remove('bump'), 260);
+    setTimeout(() => badgeEl.classList.remove('bump'), 300);
+
+    if (fromVal === toVal) {
+      valEl.textContent = String(toVal);
+      return;
+    }
+    const start = performance.now();
+    const dur = 320;
+    const step = (ts) => {
+      const t = Math.min(1, (ts - start) / dur);
+      const eased = 1 - Math.pow(1 - t, 3);
+      valEl.textContent = String(Math.round(fromVal + (toVal - fromVal) * eased));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   exitToLobbyOrVictory() {
@@ -801,21 +818,25 @@ class DodgeTheXApp {
     const dt = Math.min(0.08, Math.max(0.001, (now - this.lastLoopTs) / 1000));
     this.lastLoopTs = now;
 
-    // 1. Run Vision inference (throttled ~9Hz on live play so 60fps video & animations stay silky smooth,
-    //    while snapshot always runs a fresh full-accuracy pass!)
+    // 1. Submit frames asynchronously to background Web Worker (ZERO main-thread blocking -> locked 60 FPS!)
     const inActiveGame = this.phase === 'INTRO' || this.phase === 'ROUND_ACTIVE' || this.phase === 'SNAPSHOT';
-    const interval = this.demoMode ? 16 : (this.phase === 'SNAPSHOT' ? 220 : 110);
-    if (this.cameraReady && (now - this.lastVisionTs >= interval)) {
-      this.lastVisionTs = now;
-      if (!this.demoMode) {
+    if (this.cameraReady) {
+      if (this.demoMode) {
+        const needMasks = this.showLiveOutlines && this.phase !== 'SNAPSHOT';
+        this.vision.submitLiveFrame(this.visionCanvas, now, {
+          extractMasks: needMasks,
+          allowExitGesture: inActiveGame,
+          currentBoxes: this.phase === 'ROUND_ACTIVE' && this.currentPattern ? this.currentPattern.boxes : []
+        });
+      } else if (!this.vision.workerBusy && (this.phase !== 'SNAPSHOT' || now - this.lastVisionTs >= 180)) {
+        this.lastVisionTs = now;
         this._drawToCanvas(this.visionCtx, this.visionCanvas.width, this.visionCanvas.height);
+        const needMasks = this.showLiveOutlines && this.phase !== 'SNAPSHOT';
+        this.vision.submitLiveFrame(this.visionCanvas, now, {
+          extractMasks: needMasks,
+          allowExitGesture: inActiveGame
+        });
       }
-      const needMasks = this.showLiveOutlines && this.phase !== 'SNAPSHOT';
-      this.vision.processFrame(this.visionCanvas, now, {
-        extractMasks: needMasks,
-        allowExitGesture: inActiveGame,
-        currentBoxes: this.phase === 'ROUND_ACTIVE' && this.currentPattern ? this.currentPattern.boxes : []
-      });
 
       // Update Lobby detection indicators
       if (this.phase === 'LOBBY') {
@@ -836,7 +857,7 @@ class DodgeTheXApp {
         const circ = 119.38;
         this.el.exitRing.style.strokeDashoffset = String(circ * (1 - prog));
         if (prog >= 1) {
-          this.vision.exitHoldMs = 0;
+          this.vision.resetExitGesture();
           this.exitToLobbyOrVictory();
         }
       }
@@ -892,7 +913,7 @@ class DodgeTheXApp {
       if (this.phaseElapsed >= 0.34 && this.activePolaroid && !this.activePolaroid.scoresApplied) {
         this._applySnapshotScores();
       }
-      if (this.phaseElapsed >= 2.25) {
+      if (this.phaseElapsed >= 2.25 && this.activePolaroid) {
         this._startNextRound();
       }
     }

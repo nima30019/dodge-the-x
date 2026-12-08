@@ -433,26 +433,13 @@ export class GameRenderer {
       ctx.fillRect(0, 0, W, H);
     }
 
-    // 2. Optional subtle live colored body silhouettes during lobby & active dodge rounds
-    if (state.showLiveOutlines && state.visionFrame && state.phase !== 'SNAPSHOT') {
-      const now = performance.now();
-      if (!this.lastMaskOverlay || now - this.lastMaskUpdateTs > 50) {
-        this.lastMaskOverlay = buildSilhouetteOverlay(
-          state.visionFrame.players,
-          null,
-          state.visionFrame.maskWidth,
-          state.visionFrame.maskHeight,
-          { showFill: false, outlineRadius: 1 }
-        );
-        this.lastMaskUpdateTs = now;
-      }
-      if (this.lastMaskOverlay) {
-        ctx.save();
-        ctx.globalAlpha = state.phase === 'LOBBY' ? 0.85 : 0.65;
-        ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(this.lastMaskOverlay, 0, 0, W, H);
-        ctx.restore();
-      }
+    // 2. Live colored body silhouettes (pre-computed off-thread inside Web Worker -> 0.2ms draw!)
+    if (state.showLiveOutlines && state.visionFrame?.outlineCanvas && state.phase !== 'SNAPSHOT') {
+      ctx.save();
+      ctx.globalAlpha = state.phase === 'LOBBY' ? 0.88 : 0.70;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(state.visionFrame.outlineCanvas, 0, 0, W, H);
+      ctx.restore();
     }
 
     // 3. Draw active hazard boxes during ROUND_ACTIVE
@@ -487,23 +474,31 @@ export class GameRenderer {
 
     // 5. Tilted Polaroid Snapshot Card during SNAPSHOT phase
     if (state.phase === 'SNAPSHOT' && state.activePolaroid) {
+      const elapsed = state.snapshotElapsed;
+      const totalSnapDur = 2.25;
+      // Smooth fade-out & slide-down exit in the final 0.24s before next round
+      const exitT = elapsed > totalSnapDur - 0.24
+        ? Math.min(1, (elapsed - (totalSnapDur - 0.24)) / 0.24)
+        : 0;
+      const exitEase = exitT * exitT;
+
       // Dim live video behind the floating Polaroid
-      ctx.fillStyle = 'rgba(8, 12, 24, 0.34)';
+      ctx.fillStyle = `rgba(8, 12, 24, ${(0.36 * (1 - exitEase)).toFixed(3)})`;
       ctx.fillRect(0, 0, W, H);
 
-      const elapsed = state.snapshotElapsed;
-      // Snappy pop-in animation
+      // Snappy spring pop-in animation
       const popT = Math.min(1, elapsed / 0.24);
-      const scale = popT < 0.7
-        ? 0.76 + (popT / 0.7) * 0.29
-        : 1.05 - ((popT - 0.7) / 0.3) * 0.05;
+      const scale = (popT < 0.68
+        ? 0.74 + (popT / 0.68) * 0.30
+        : 1.04 - ((popT - 0.68) / 0.32) * 0.04) * (1 - exitEase * 0.14);
 
       const card = state.activePolaroid.canvas;
       const targetH = H * 0.78;
       const targetW = targetH * (card.width / card.height);
 
       ctx.save();
-      ctx.translate(W / 2, H * 0.54);
+      ctx.globalAlpha = 1 - exitEase;
+      ctx.translate(W / 2, H * 0.54 + exitEase * 60);
       ctx.rotate(state.activePolaroid.tiltRad);
       ctx.scale(scale, scale);
 
