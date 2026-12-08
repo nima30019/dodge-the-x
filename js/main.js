@@ -281,6 +281,7 @@ class DodgeTheXApp {
     // Settings controls
     this.el.chkMirror.addEventListener('change', (e) => {
       this.mirrorCamera = e.target.checked;
+      this.video.classList.toggle('mirrored', this.mirrorCamera);
     });
     this.el.chkOutlines.addEventListener('change', (e) => {
       this.showLiveOutlines = e.target.checked;
@@ -431,12 +432,15 @@ class DodgeTheXApp {
       this.cameraStream.getTracks().forEach((t) => t.stop());
     }
     const videoConstraints = {
-      width: { ideal: 1280 },
-      height: { ideal: 720 },
+      width: { ideal: 960 },
+      height: { ideal: 540 },
+      frameRate: { ideal: 60, min: 30 },
       facingMode: deviceId ? undefined : 'user',
       deviceId: deviceId ? { exact: deviceId } : undefined
     };
     const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+    this.video.classList.remove('hidden');
+    this.video.classList.toggle('mirrored', this.mirrorCamera);
     this.cameraStream = stream;
     this.video.srcObject = stream;
     await new Promise((resolve) => {
@@ -494,6 +498,7 @@ class DodgeTheXApp {
     this.cameraReady = true;
     this.visionCanvas.width = 640;
     this.visionCanvas.height = 360;
+    this.video.classList.add('hidden');
     this.el.chkDemo.checked = true;
     this.vision.setDemoMode(true);
     this.el.selectCamera.innerHTML = '';
@@ -828,7 +833,13 @@ class DodgeTheXApp {
           allowExitGesture: inActiveGame,
           currentBoxes: this.phase === 'ROUND_ACTIVE' && this.currentPattern ? this.currentPattern.boxes : []
         });
-      } else if (!this.vision.workerBusy && (now - this.lastVisionTs >= (this.phase === 'SNAPSHOT' ? 180 : 55))) {
+      } else if (
+        !this.vision.workerBusy &&
+        this.video.readyState >= 2 &&
+        this.video.currentTime !== this._lastVidTime &&
+        (now - this.lastVisionTs >= (this.phase === 'SNAPSHOT' ? 180 : 55))
+      ) {
+        this._lastVidTime = this.video.currentTime;
         this.lastVisionTs = now;
         this._drawToCanvas(this.visionCtx, this.visionCanvas.width, this.visionCanvas.height);
         const needMasks = this.showLiveOutlines && this.phase !== 'SNAPSHOT';

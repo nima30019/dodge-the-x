@@ -459,10 +459,11 @@ export class GameRenderer {
     const H = this.canvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Draw full-stage mirrored live camera (or demo background)
-    if (state.videoSource) {
-      this._drawCoverVideo(ctx, state.videoSource, W, H, state.mirrorCamera && !state.demoMode);
-    } else {
+    // 1. In real webcam mode, <video> is hardware-composited natively behind this transparent canvas!
+    //    Only draw background onto canvas in Demo mode (or before camera starts).
+    if (state.demoMode && state.videoSource) {
+      this._drawCoverVideo(ctx, state.videoSource, W, H, false);
+    } else if (!state.videoSource) {
       const bg = ctx.createLinearGradient(0, 0, W, H);
       bg.addColorStop(0, '#0F172A');
       bg.addColorStop(1, '#1E1B4B');

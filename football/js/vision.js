@@ -176,18 +176,22 @@ export class FootballVision {
         });
     }
 
-    const res = this._lastWorkerResult;
-    if (res) {
-      this.state.detectedCount = res.detectedCount || 0;
-      this.state.exitProgress = res.exitProgress || 0;
+    this.refreshFromLatest(puckPos);
+    return this.state;
+  }
 
-      for (let slot = 0; slot < 2; slot++) {
-        const person = res.slots?.[slot] || null;
-        this.state.present[slot] = Boolean(person);
-        this.state.heads[slot] = person ? person.head : null;
-        const target = this._pickPaddleTarget(person, slot, puckPos);
-        if (target) this.state.targets[slot] = target;
-      }
+  refreshFromLatest(puckPos = null) {
+    const res = this._lastWorkerResult;
+    if (!res) return this.state;
+    this.state.detectedCount = res.detectedCount || 0;
+    this.state.exitProgress = res.exitProgress || 0;
+
+    for (let slot = 0; slot < 2; slot++) {
+      const person = res.slots?.[slot] || null;
+      this.state.present[slot] = Boolean(person);
+      this.state.heads[slot] = person ? person.head : null;
+      const target = this._pickPaddleTarget(person, slot, puckPos);
+      if (target) this.state.targets[slot] = target;
     }
     return this.state;
   }

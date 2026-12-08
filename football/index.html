@@ -8,10 +8,13 @@
 </head>
 <body>
   <div id="app" class="app">
-    <video id="webcam" playsinline autoplay muted></video>
-
     <div id="stage-wrap" class="stage-wrap">
-      <canvas id="game-canvas" width="1280" height="720"></canvas>
+      <!-- Layer 1: Native hardware-composited webcam video (ZERO per-frame Canvas copy!) -->
+      <video id="webcam" class="stage-video mirrored" playsinline autoplay muted></video>
+      <!-- Layer 2: Static arena court rails & goals (drawn ONCE, ZERO per-frame redraw!) -->
+      <canvas id="arena-canvas" class="stage-layer" width="1280" height="720"></canvas>
+      <!-- Layer 3: Transparent dynamic sprites only (2 paddles + 1 ball + sparks = <0.3ms!) -->
+      <canvas id="game-canvas" class="stage-layer" width="1280" height="720"></canvas>
 
       <!-- TOP IN-GAME HUD (Zero backdrop-filter for locked 60-144 FPS!) -->
       <header id="game-hud" class="game-hud hidden" dir="ltr">

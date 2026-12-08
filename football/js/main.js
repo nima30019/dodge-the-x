@@ -24,17 +24,19 @@ function formatClockFa(sec) {
 class FootballDuelApp {
   constructor() {
     this.video = document.getElementById('webcam');
+    this.arenaCanvas = document.getElementById('arena-canvas');
     this.canvas = document.getElementById('game-canvas');
     this.vision = new FootballVision();
     this.physics = new FootballPhysics();
-    this.renderer = new FootballRenderer(this.canvas);
+    this.renderer = new FootballRenderer(this.canvas, this.arenaCanvas);
     this.audio = new FootballAudio();
 
-    // Offscreen 16:9 canvas fed to background Web Worker (320x180 -> ultra-fast hand tracking!)
+    // Compact 256x144 offscreen canvas fed to background Web Worker (matches PoseLandmarker's 256px model!)
     this.visionCanvas = document.createElement('canvas');
-    this.visionCanvas.width = 320;
-    this.visionCanvas.height = 180;
+    this.visionCanvas.width = 256;
+    this.visionCanvas.height = 144;
     this.visionCtx = this.visionCanvas.getContext('2d');
+    this.lastVideoTime = -1;
 
     // Settings
     const params = new URLSearchParams(window.location.search);
@@ -190,15 +192,20 @@ class FootballDuelApp {
     });
 
     // Settings toggles
-    this.el.chkMirror.addEventListener('change', (e) => { this.mirrorCamera = e.target.checked; });
+    this.el.chkMirror.addEventListener('change', (e) => {
+      this.mirrorCamera = e.target.checked;
+      this.video.classList.toggle('mirrored', this.mirrorCamera);
+    });
     this.el.chkVoice.addEventListener('change', (e) => { this.audio.voiceEnabled = e.target.checked; });
     this.el.chkDemo.addEventListener('change', async (e) => {
       if (e.target.checked) {
         this.enableDemoMode(true);
       } else {
         this.demoMode = false;
-        this.visionCanvas.width = 320;
-        this.visionCanvas.height = 180;
+        this.visionCanvas.width = 256;
+        this.visionCanvas.height = 144;
+        this.video.classList.remove('hidden');
+        this.arenaCanvas.classList.remove('hidden');
         this.vision.setDemoMode(false);
         this.el.settingsModal.classList.add('hidden');
         this.el.loadingOverlay.classList.remove('hidden');
@@ -301,13 +308,17 @@ class FootballDuelApp {
     }
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: 960 },
+        height: { ideal: 540 },
+        frameRate: { ideal: 60, min: 30 },
         facingMode: deviceId ? undefined : 'user',
         deviceId: deviceId ? { exact: deviceId } : undefined
       },
       audio: false
     });
+    this.video.classList.remove('hidden');
+    this.video.classList.toggle('mirrored', this.mirrorCamera);
+    this.arenaCanvas.classList.remove('hidden');
     this.cameraStream = stream;
     this.video.srcObject = stream;
     await new Promise((resolve) => {
@@ -344,6 +355,8 @@ class FootballDuelApp {
     this.cameraReady = true;
     this.visionCanvas.width = 640;
     this.visionCanvas.height = 360;
+    this.video.classList.add('hidden');
+    this.arenaCanvas.classList.add('hidden');
     this.el.chkDemo.checked = true;
     this.vision.setDemoMode(true);
     this.el.selectCamera.innerHTML = '';
@@ -498,14 +511,29 @@ class FootballDuelApp {
       : null;
 
     if (this.cameraReady) {
-      if (!this.demoMode && !this.vision.workerBusy) {
-        this._drawToVisionCanvas();
+      if (this.demoMode) {
+        this.vision.update(this.visionCanvas, now, {
+          allowExitGesture: inMatch,
+          puckPos: puckNorm,
+          dt
+        });
+      } else {
+        // ONLY send genuinely NEW webcam frames (never process the same 30fps frame 4x!)
+        const vidTime = this.video.currentTime;
+        const hasNewVideoFrame = vidTime !== this.lastVideoTime && this.video.readyState >= 2;
+        if (hasNewVideoFrame && !this.vision.workerBusy) {
+          this.lastVideoTime = vidTime;
+          this._drawToVisionCanvas();
+          this.vision.update(this.visionCanvas, now, {
+            allowExitGesture: inMatch,
+            puckPos: puckNorm,
+            dt
+          });
+        } else {
+          // Still refresh target/state from latest Worker result without dispatching duplicate frame
+          this.vision.refreshFromLatest(puckNorm);
+        }
       }
-      this.vision.update(this.visionCanvas, now, {
-        allowExitGesture: inMatch,
-        puckPos: puckNorm,
-        dt
-      });
 
       // Lobby presence indicators
       if (this.phase === 'LOBBY') {

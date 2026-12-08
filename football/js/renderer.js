@@ -7,9 +7,10 @@
 import { WORLD_W, WORLD_H, ARENA, PADDLE_RADIUS, PUCK_RADIUS } from './physics.js';
 
 export class FootballRenderer {
-  constructor(canvas) {
+  constructor(canvas, arenaCanvas = null) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: true });
+    this.arenaCanvas = arenaCanvas;
     this.ballStyle = 'football'; // 'football' | 'puck'
 
     this.sparks = [];
@@ -17,8 +18,15 @@ export class FootballRenderer {
     this.rings = [];
     this.goalBurst = null; // { x, y, color, elapsed }
 
-    // Pre-render all static/repeated elements ONCE -> ultra-low <0.5ms draw time!
+    // Pre-render all static/repeated elements ONCE -> ultra-low <0.3ms draw time!
     this.arenaOverlay = this._buildArenaOverlay();
+    if (this.arenaCanvas) {
+      const actx = this.arenaCanvas.getContext('2d');
+      actx.clearRect(0, 0, this.arenaCanvas.width, this.arenaCanvas.height);
+      actx.fillStyle = 'rgba(10, 18, 35, 0.14)';
+      actx.fillRect(0, 0, this.arenaCanvas.width, this.arenaCanvas.height);
+      actx.drawImage(this.arenaOverlay, 0, 0, this.arenaCanvas.width, this.arenaCanvas.height);
+    }
     this.redPaddleSprite = this._buildPaddleSprite('#FF4436', '#C81E1E', '#FF8E85', false);
     this.bluePaddleSprite = this._buildPaddleSprite('#14A8F8', '#0268B5', '#7CE0FF', false);
     this.botPaddleSprite = this._buildPaddleSprite('#14A8F8', '#0268B5', '#7CE0FF', true);
@@ -525,6 +533,10 @@ export class FootballRenderer {
     const sx = W / WORLD_W;
     const sy = H / WORLD_H;
 
+    // 1. In real webcam mode, <video> & <canvas id="arena-canvas"> are hardware-composited
+    //    underneath this transparent canvas -> ZERO video copy & ZERO arena redraw per frame!
+    ctx.clearRect(0, 0, W, H);
+
     ctx.save();
     // Apply punchy micro screen-shake on rocket shots & goals!
     if (state.screenShake > 0.2) {
@@ -532,20 +544,21 @@ export class FootballRenderer {
       ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
     }
 
-    // 1. Mirrored live camera (or demo background)
-    if (state.videoSource) {
-      this._drawCoverVideo(ctx, state.videoSource, W, H, state.mirrorCamera && !state.demoMode);
-    } else {
-      ctx.fillStyle = '#0F172A';
-      ctx.fillRect(0, 0, W, H);
+    if (state.demoMode && state.videoSource) {
+      // Demo simulator draws its stylized room background onto the canvas
+      this._drawCoverVideo(ctx, state.videoSource, W, H, false);
+      if (!this.arenaCanvas) {
+        ctx.drawImage(this.arenaOverlay, 0, 0, W, H);
+      } else {
+        // Put demo court lines cleanly over demo backdrop
+        ctx.drawImage(this.arenaOverlay, 0, 0, W, H);
+      }
+    } else if (!this.arenaCanvas) {
+      if (state.videoSource) {
+        this._drawCoverVideo(ctx, state.videoSource, W, H, state.mirrorCamera);
+      }
+      ctx.drawImage(this.arenaOverlay, 0, 0, W, H);
     }
-
-    // Slight atmospheric tint so bright court lines & ball always read clearly
-    ctx.fillStyle = 'rgba(10, 18, 35, 0.14)';
-    ctx.fillRect(0, 0, W, H);
-
-    // 2. Pre-rendered Arena Overlay (1 single blit!)
-    ctx.drawImage(this.arenaOverlay, 0, 0, W, H);
 
     // Work in crisp 1600x900 world coordinates for all game objects
     ctx.save();

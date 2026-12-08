@@ -8,12 +8,11 @@
 </head>
 <body>
   <div id="app" class="app">
-    <!-- Hidden raw webcam video -->
-    <video id="webcam" playsinline autoplay muted></video>
-
     <!-- 16:9 Stage Container -->
     <div id="stage-wrap" class="stage-wrap">
-      <canvas id="game-canvas" width="1280" height="720"></canvas>
+      <!-- Native hardware-composited live webcam behind transparent game canvas (ZERO per-frame video copy!) -->
+      <video id="webcam" class="stage-video mirrored" playsinline autoplay muted></video>
+      <canvas id="game-canvas" class="stage-layer" width="1280" height="720"></canvas>
 
       <!-- TOP IN-GAME HUD (Matches Wooshi's Dodge the X! layout) -->
       <header id="game-hud" class="game-hud hidden" dir="ltr">
