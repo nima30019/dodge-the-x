@@ -34,26 +34,37 @@ const server = http.createServer((req, res) => {
   }
 
   fs.stat(filePath, (err, stats) => {
-    if (err || !stats.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found: ' + urlPath);
-      return;
+    if (!err && stats.isDirectory()) {
+      if (!urlPath.endsWith('/')) {
+        res.writeHead(301, { Location: urlPath + '/' });
+        res.end();
+        return;
+      }
+      filePath = path.join(filePath, 'index.html');
     }
 
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    fs.stat(filePath, (err2, stats2) => {
+      if (err2 || !stats2.isFile()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found: ' + urlPath);
+        return;
+      }
 
-    res.writeHead(200, {
-      'Content-Type': contentType,
-      'Cache-Control': ext === '.task' || ext === '.wasm' ? 'public, max-age=86400' : 'no-cache'
-    });
+      const ext = path.extname(filePath).toLowerCase();
+      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
-    const stream = fs.createReadStream(filePath);
-    stream.on('error', () => {
-      if (!res.headersSent) res.writeHead(500);
-      res.end('Internal Server Error');
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Cache-Control': ext === '.task' || ext === '.wasm' ? 'public, max-age=86400' : 'no-cache'
+      });
+
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', () => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end('Internal Server Error');
+      });
+      stream.pipe(res);
     });
-    stream.pipe(res);
   });
 });
 

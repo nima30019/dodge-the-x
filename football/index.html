@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>فوتبال هوایی! — بازی بینایی ماشین</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <video id="webcam" playsinline autoplay muted></video>
+
+    <div id="stage-wrap" class="stage-wrap">
+      <canvas id="game-canvas" width="1280" height="720"></canvas>
+
+      <!-- TOP IN-GAME HUD (Zero backdrop-filter for locked 60-144 FPS!) -->
+      <header id="game-hud" class="game-hud hidden" dir="ltr">
+        <button id="exit-gesture-btn" class="exit-gesture-pill" title="دست‌ها روی سر به مدت ۱.۵ ثانیه یا کلیک برای خروج">
+          <span class="exit-icon-ring">
+            <svg class="ring-svg" viewBox="0 0 44 44">
+              <circle class="ring-bg" cx="22" cy="22" r="19" />
+              <circle id="exit-ring-progress" class="ring-fg" cx="22" cy="22" r="19" />
+            </svg>
+            <svg class="pose-icon" viewBox="0 0 32 32" fill="none">
+              <circle cx="16" cy="11" r="4.2" fill="currentColor" />
+              <path d="M16 16.5C12.5 16.5 10.5 19 10.5 22.5V26H21.5V22.5C21.5 19 19.5 16.5 16 16.5Z" fill="currentColor" />
+              <path d="M11 19.5L6.8 14.5L11.5 9.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M21 19.5L25.2 14.5L20.5 9.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="exit-label">دست‌ها روی سر برای خروج</span>
+        </button>
+
+        <div class="score-bar">
+          <div id="p1-score-badge" class="score-badge red-badge">
+            <span class="badge-tag" id="p1-tag">شما</span>
+            <span id="p1-score-val">۰</span>
+          </div>
+          <div id="timer-pill" class="timer-pill">۰۱:۰۰</div>
+          <div id="p2-score-badge" class="score-badge blue-badge">
+            <span class="badge-tag" id="p2-tag">بات</span>
+            <span id="p2-score-val">۰</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-mute-hud" class="icon-btn" title="صدا">🔊</button>
+          <button id="btn-fs-hud" class="icon-btn" title="تمام‌صفحه">⛶</button>
+        </div>
+      </header>
+
+      <!-- LOADING OVERLAY -->
+      <div id="loading-overlay" class="overlay-backdrop">
+        <div class="glass-card loading-card">
+          <div class="emblem-ball">⚽</div>
+          <h1 class="brand-title">فوتبال <span class="accent-red">هوایی!</span></h1>
+          <div class="spinner"></div>
+          <p id="loading-status" class="loading-status">در حال دسترسی به دوربین و بارگذاری ردیاب دست...</p>
+        </div>
+      </div>
+
+      <!-- CAMERA ERROR / FALLBACK OVERLAY -->
+      <div id="camera-error-overlay" class="overlay-backdrop hidden">
+        <div class="glass-card error-card">
+          <div class="error-emoji">📷</div>
+          <h2>دسترسی به دوربین برقرار نشد</h2>
+          <p class="muted-text">برای بازی با حرکت واقعی دست، اجازهٔ دسترسی به وب‌کم را بدهید یا از حالت دمو (قابل بازی با موس یا خودکار) استفاده کنید.</p>
+          <div class="btn-row">
+            <button id="btn-retry-cam" class="btn btn-primary">تلاش مجدد دوربین</button>
+            <button id="btn-start-demo" class="btn btn-secondary">اجرا در حالت دمو (بدون دوربین)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LOBBY OVERLAY (Floats cleanly over live camera!) -->
+      <div id="lobby-overlay" class="lobby-overlay hidden">
+        <div class="lobby-topbar" dir="ltr">
+          <div class="cv-status-pill">
+            <span class="dot dot-red" id="dot-p1"></span>
+            <span class="dot dot-blue" id="dot-p2"></span>
+            <span id="cv-detect-text">در انتظار ورود به کادر دوربین...</span>
+          </div>
+          <div class="topbar-right">
+            <button id="btn-settings" class="pill-btn" title="تنظیمات">⚙️ تنظیمات</button>
+            <button id="btn-fs-lobby" class="pill-btn" title="تمام‌صفحه">⛶</button>
+          </div>
+        </div>
+
+        <div class="lobby-center">
+          <div class="lobby-card">
+            <div class="lobby-header">
+              <div class="emblem-ball small">⚽</div>
+              <div>
+                <h1 class="brand-title small">فوتبال <span class="accent-red">هوایی!</span></h1>
+                <p class="lobby-subtitle">دستت رو تکون بده، توپ رو بزن و به دروازه حریف گل بزن!</p>
+              </div>
+            </div>
+
+            <div class="option-grid">
+              <div class="option-group">
+                <label>حالت بازی</label>
+                <div class="seg-control" id="seg-mode">
+                  <button data-val="bot" class="seg-btn active">تک‌نفره با بات 🤖</button>
+                  <button data-val="2p" class="seg-btn">دونفره 👥</button>
+                </div>
+              </div>
+
+              <div class="option-group" id="group-difficulty">
+                <label>سطح هوش بات</label>
+                <div class="seg-control" id="seg-diff">
+                  <button data-val="easy" class="seg-btn">آسان</button>
+                  <button data-val="normal" class="seg-btn active">متوسط</button>
+                  <button data-val="pro" class="seg-btn">حرفه‌ای</button>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <label>قانون مسابقه</label>
+                <div class="seg-control" id="seg-rule">
+                  <button data-val="time:60" class="seg-btn active">۶۰ ثانیه</button>
+                  <button data-val="time:90" class="seg-btn">۹۰ ثانیه</button>
+                  <button data-val="goals:5" class="seg-btn">۵ گل</button>
+                  <button data-val="goals:7" class="seg-btn">۷ گل</button>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <label>طرح توپ</label>
+                <div class="seg-control" id="seg-ball">
+                  <button data-val="football" class="seg-btn active">⚽ توپ فوتبال</button>
+                  <button data-val="puck" class="seg-btn">🟣 دیسک کلاسیک</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-actions">
+              <button id="btn-play" class="btn-play">
+                <span>▶</span>
+                <span>شروع مسابقه</span>
+              </button>
+            </div>
+
+            <div class="lobby-tips">
+              <span>✋ راکت قرمز با حرکت دست شما کنترل می‌شود</span>
+              <span>🥅 از دروازه چپ دفاع کن و به دروازه راست گل بزن</span>
+              <span>🙌 هر دو دست روی سر برای خروج از مسابقه</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SETTINGS MODAL -->
+      <div id="settings-modal" class="overlay-backdrop hidden">
+        <div class="glass-card settings-card">
+          <div class="modal-head">
+            <h3>تنظیمات بازی و دوربین</h3>
+            <button id="btn-close-settings" class="close-x">✕</button>
+          </div>
+          <div class="settings-list">
+            <div class="setting-row">
+              <span>دوربین ورودی</span>
+              <select id="select-camera" class="select-input"></select>
+            </div>
+            <label class="setting-row toggle-row">
+              <span>آینه‌ای کردن تصویر دوربین</span>
+              <input type="checkbox" id="chk-mirror" checked />
+            </label>
+            <label class="setting-row toggle-row">
+              <span>گوینده صوتی فارسی (شمارش و گل)</span>
+              <input type="checkbox" id="chk-voice" checked />
+            </label>
+            <label class="setting-row toggle-row">
+              <span>حالت شبیه‌ساز دمو (بدون دوربین / کنترل با موس)</span>
+              <input type="checkbox" id="chk-demo" />
+            </label>
+          </div>
+          <div class="engine-meta" id="engine-meta" dir="ltr">MediaPipe Pose Worker • 60-144 FPS</div>
+        </div>
+      </div>
+
+      <!-- LIVE AR VICTORY BANNER (Sits low so the Live Golden Crown on your real head stays visible!) -->
+      <div id="victory-bar" class="victory-bar hidden">
+        <div class="victory-card-compact">
+          <div class="victory-top">
+            <span class="victory-crown">👑</span>
+            <h2 id="victory-title">شما برنده شدید!</h2>
+          </div>
+          <div class="victory-scores" dir="ltr">
+            <div class="v-score red-badge">
+              <span id="v-p1-name" class="v-label">شما</span>
+              <span id="v-p1-num" class="v-num">۰</span>
+            </div>
+            <span class="v-dash">—</span>
+            <div class="v-score blue-badge">
+              <span id="v-p2-name" class="v-label">بات</span>
+              <span id="v-p2-num" class="v-num">۰</span>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-play-again" class="btn btn-primary">🔄 مسابقه مجدد</button>
+            <button id="btn-back-lobby" class="btn btn-secondary">🏠 منوی اصلی</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

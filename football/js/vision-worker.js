@@ -1,0 +1,239 @@
+/**
+ * Ultra-fast dedicated Web Worker for Football / Puck Duel!
+ * Runs MediaPipe PoseLandmarker with outputSegmentationMasks: false -> ~2x-3x faster!
+ * Extracts per-player palm centers (left & right hands), head position (for live AR Crown!),
+ * and "Hands on head to exit" gesture completely off the main UI thread.
+ */
+
+/* global importScripts, Vision, OffscreenCanvas */
+
+importScripts('../../vendor/mediapipe/vision_bundle.js');
+
+let landmarker = null;
+let ready = false;
+let mode = 'bot'; // 'bot' (1 human) | '2p' (2 humans)
+let lastVideoTs = 0;
+
+let offscreen = null;
+let offCtx = null;
+
+let exitHoldMs = 0;
+let exitGraceMs = 0;
+let lastGestureTs = 0;
+
+function ensureOffscreen(w, h) {
+  if (!offscreen || offscreen.width !== w || offscreen.height !== h) {
+    offscreen = new OffscreenCanvas(w, h);
+    offCtx = offscreen.getContext('2d');
+  }
+}
+
+function getPalm(lm, wristIdx, indexIdx, pinkyIdx) {
+  const w = lm[wristIdx];
+  const idx = lm[indexIdx];
+  const pnk = lm[pinkyIdx];
+  if (!w) return null;
+  const vis = w.visibility ?? 0.8;
+  if (vis < 0.25) return null;
+
+  // Blend wrist + fingertips to hit the real palm center!
+  if (idx && pnk && (idx.visibility ?? 0) > 0.2 && (pnk.visibility ?? 0) > 0.2) {
+    return {
+      x: w.x * 0.45 + idx.x * 0.30 + pnk.x * 0.25,
+      y: w.y * 0.45 + idx.y * 0.30 + pnk.y * 0.25,
+      vis
+    };
+  }
+  if (idx && (idx.visibility ?? 0) > 0.2) {
+    return { x: w.x * 0.55 + idx.x * 0.45, y: w.y * 0.55 + idx.y * 0.45, vis };
+  }
+  return { x: w.x, y: w.y, vis };
+}
+
+function getHeadTop(lm) {
+  const nose = lm[0];
+  const lEye = lm[2];
+  const rEye = lm[5];
+  const lSh = lm[11];
+  const rSh = lm[12];
+  if (!nose) return null;
+  const shMidY = lSh && rSh ? (lSh.y + rSh.y) * 0.5 : nose.y + 0.12;
+  const headH = Math.max(0.05, Math.min(0.22, shMidY - nose.y));
+  const cx = lEye && rEye ? (lEye.x + rEye.x) * 0.5 : nose.x;
+  return {
+    x: cx,
+    y: Math.max(0.04, nose.y - headH * 0.88),
+    size: headH * 1.45
+  };
+}
+
+function getTorsoX(lm) {
+  const lSh = lm[11], rSh = lm[12], nose = lm[0];
+  if (lSh && rSh) return (lSh.x + rSh.x) * 0.5;
+  return nose ? nose.x : 0.5;
+}
+
+function isHandsOnHead(lm) {
+  const nose = lm[0];
+  const lSh = lm[11], rSh = lm[12];
+  const lWr = lm[15], rWr = lm[16];
+  if (!nose || !lSh || !rSh || !lWr || !rWr) return false;
+  if ((lWr.visibility ?? 1) < 0.35 || (rWr.visibility ?? 1) < 0.35) return false;
+
+  const shMidY = (lSh.y + rSh.y) * 0.5;
+  const shW = Math.max(0.06, Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y));
+  const headH = Math.max(0.05, shMidY - nose.y);
+
+  const lAbove = lWr.y < shMidY - headH * 0.15 && lWr.y < nose.y + headH * 0.45 && lWr.y > nose.y - headH * 2.2;
+  const rAbove = rWr.y < shMidY - headH * 0.15 && rWr.y < nose.y + headH * 0.45 && rWr.y > nose.y - headH * 2.2;
+  return lAbove && rAbove && Math.abs(lWr.x - nose.x) < shW * 0.95 && Math.abs(rWr.x - nose.x) < shW * 0.95;
+}
+
+function extractPerson(lm) {
+  const leftHand = getPalm(lm, 15, 19, 17);
+  const rightHand = getPalm(lm, 16, 20, 18);
+  const lHip = lm[23], rHip = lm[24];
+  const hipY = lHip && rHip ? (lHip.y + rHip.y) * 0.5 : 0.85;
+  return {
+    torsoX: getTorsoX(lm),
+    hipY,
+    leftHand,
+    rightHand,
+    head: getHeadTop(lm),
+    handsOnHead: isHandsOnHead(lm)
+  };
+}
+
+function processBitmap(bitmap, ts, allowExitGesture) {
+  const w = bitmap.width;
+  const h = bitmap.height;
+  ensureOffscreen(w, h);
+  offCtx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close();
+
+  const safeTs = Math.max(Math.floor(ts), lastVideoTs + 1);
+  lastVideoTs = safeTs;
+
+  const t0 = performance.now();
+  let rawLandmarks = [];
+  try {
+    landmarker.detectForVideo(offscreen, safeTs, (result) => {
+      if (result && result.landmarks) rawLandmarks = result.landmarks;
+    });
+  } catch (err) {
+    return { error: String(err) };
+  }
+  const inferenceMs = +(performance.now() - t0).toFixed(1);
+
+  const people = [];
+  const maxPeople = mode === '2p' ? 2 : 1;
+  for (let i = 0; i < Math.min(rawLandmarks.length, maxPeople); i++) {
+    if (rawLandmarks[i] && rawLandmarks[i].length >= 21) {
+      people.push(extractPerson(rawLandmarks[i]));
+    }
+  }
+
+  // Assign left person -> slot 0 (Red), right person -> slot 1 (Blue)
+  const slots = [null, null];
+  if (mode === 'bot') {
+    if (people.length >= 1) slots[0] = people[0];
+  } else {
+    if (people.length === 2) {
+      if (people[0].torsoX <= people[1].torsoX) {
+        slots[0] = people[0];
+        slots[1] = people[1];
+      } else {
+        slots[0] = people[1];
+        slots[1] = people[0];
+      }
+    } else if (people.length === 1) {
+      if (people[0].torsoX < 0.5) slots[0] = people[0];
+      else slots[1] = people[0];
+    }
+  }
+
+  // Hands-on-head exit gesture timer
+  const anyExit = allowExitGesture && people.some((p) => p.handsOnHead);
+  const dt = lastGestureTs ? Math.min(180, Math.max(0, safeTs - lastGestureTs)) : 25;
+  lastGestureTs = safeTs;
+  if (anyExit) {
+    exitHoldMs += dt;
+    exitGraceMs = 260;
+  } else if (exitGraceMs > 0) {
+    exitGraceMs -= dt;
+  } else {
+    exitHoldMs = Math.max(0, exitHoldMs - dt * 2.4);
+  }
+
+  return {
+    slots,
+    detectedCount: people.length,
+    exitProgress: Math.min(1, exitHoldMs / 1500),
+    inferenceMs
+  };
+}
+
+self.onmessage = async (ev) => {
+  const msg = ev.data;
+  if (!msg) return;
+
+  if (msg.type === 'init') {
+    try {
+      const candidates = ['pose_landmarker_lite.task', 'pose_landmarker_full.task'];
+      const vision = await Vision.FilesetResolver.forVisionTasks('../../vendor/mediapipe/wasm');
+      let loadedModel = candidates[0];
+      let lastErr = null;
+
+      // Without segmentation masks, GPU or CPU-XNNPACK both work with zero mask readback issues!
+      // Try GPU first for blistering speed (<15ms!), fall back seamlessly to CPU-XNNPACK.
+      let usedDelegate = 'GPU';
+      for (const delegate of ['GPU', 'CPU']) {
+        for (const modelFile of candidates) {
+          try {
+            landmarker = await Vision.PoseLandmarker.createFromOptions(vision, {
+              baseOptions: {
+                modelAssetPath: `../../models/${modelFile}`,
+                delegate
+              },
+              runningMode: 'VIDEO',
+              numPoses: 2,
+              minPoseDetectionConfidence: 0.30,
+              minPosePresenceConfidence: 0.30,
+              minTrackingConfidence: 0.30,
+              outputSegmentationMasks: false
+            });
+            loadedModel = modelFile;
+            usedDelegate = delegate === 'GPU' ? 'Worker-GPU' : 'Worker-XNNPACK';
+            lastErr = null;
+            break;
+          } catch (e) {
+            lastErr = e;
+          }
+        }
+        if (!lastErr) break;
+      }
+      if (lastErr) throw lastErr;
+      ready = true;
+      self.postMessage({ type: 'ready', delegate: usedDelegate, model: loadedModel });
+    } catch (err) {
+      self.postMessage({ type: 'init-error', error: err?.message || String(err) });
+    }
+    return;
+  }
+
+  if (msg.type === 'config') {
+    if (msg.mode) mode = msg.mode === '2p' ? '2p' : 'bot';
+    if (msg.resetExit) { exitHoldMs = 0; exitGraceMs = 0; }
+    return;
+  }
+
+  if (msg.type === 'frame') {
+    if (!ready || !landmarker) {
+      if (msg.bitmap) msg.bitmap.close();
+      self.postMessage({ type: 'frame-result', skipped: true });
+      return;
+    }
+    const res = processBitmap(msg.bitmap, msg.ts, Boolean(msg.allowExitGesture));
+    self.postMessage({ type: 'frame-result', result: res });
+  }
+};
