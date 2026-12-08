@@ -5,6 +5,62 @@
  * 1-Player Full-Frame-to-Left-Half mapping + Demo/Mouse practice fallback!
  */
 
+/**
+ * Adaptive 1-Euro Filter (Apple Vision / XR industry standard):
+ *  - When hand is still -> ultra-smooth, zero jitter!
+ *  - When hand slaps fast -> zero lag, instant 1:1 tracking!
+ */
+class OneEuro2D {
+  constructor(minCutoff = 2.2, beta = 14.0, dCutoff = 1.0) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = dCutoff;
+    this.x = null;
+    this.y = null;
+    this.dx = 0;
+    this.dy = 0;
+    this.lastTs = 0;
+  }
+
+  _alpha(dt, cutoff) {
+    const tau = 1 / (2 * Math.PI * cutoff);
+    return 1 / (1 + tau / dt);
+  }
+
+  reset() {
+    this.x = null;
+    this.y = null;
+    this.dx = 0;
+    this.dy = 0;
+    this.lastTs = 0;
+  }
+
+  filter(nx, ny, tsMs) {
+    if (this.x === null) {
+      this.x = nx;
+      this.y = ny;
+      this.lastTs = tsMs;
+      return { x: nx, y: ny };
+    }
+    const dt = Math.max(0.004, Math.min(0.12, (tsMs - this.lastTs) / 1000));
+    this.lastTs = tsMs;
+
+    const rawDx = (nx - this.x) / dt;
+    const rawDy = (ny - this.y) / dt;
+    const aD = this._alpha(dt, this.dCutoff);
+    this.dx = this.dx + aD * (rawDx - this.dx);
+    this.dy = this.dy + aD * (rawDy - this.dy);
+
+    const speed = Math.hypot(this.dx, this.dy);
+    const cutoff = this.minCutoff + this.beta * speed;
+    const a = this._alpha(dt, cutoff);
+
+    this.x = this.x + a * (nx - this.x);
+    this.y = this.y + a * (ny - this.y);
+    return { x: this.x, y: this.y };
+  }
+}
+
 export class FootballVision {
   constructor() {
     this.worker = null;
@@ -17,8 +73,13 @@ export class FootballVision {
     this.workerBusy = false;
     this.lastInferenceMs = 0;
 
-    // Last chosen active hand per slot (for hysteresis so it never flickers between left/right hand)
+    // Last chosen active hand per slot + adaptive One-Euro filters (zero jitter + zero lag!)
     this.activeHandSide = ['right', 'left'];
+    this.filters = [new OneEuro2D(2.6, 22.0), new OneEuro2D(2.6, 22.0)];
+    this._lastProcessedSeq = -1;
+    this._prevHands = [{ left: null, right: null }, { left: null, right: null }];
+    this._handEnergy = [{ left: 0, right: 0 }, { left: 0, right: 0 }];
+    this._lastSeenMs = [0, 0];
 
     // Output snapshot for main thread
     this.state = {
@@ -56,6 +117,7 @@ export class FootballVision {
           this.ready = true;
           this.delegate = msg.delegate || 'Worker';
           this.modelName = msg.model || '';
+          this.lastInferenceMs = msg.warmupMs || 0;
           worker.postMessage({ type: 'config', mode: this.mode });
           resolve();
           return;
@@ -84,9 +146,18 @@ export class FootballVision {
 
   setMode(mode) {
     this.mode = mode === '2p' ? '2p' : 'bot';
+    this.resetTracking();
     if (this.worker && this.ready) {
       this.worker.postMessage({ type: 'config', mode: this.mode });
     }
+  }
+
+  resetTracking() {
+    this.filters[0].reset();
+    this.filters[1].reset();
+    this._prevHands = [{ left: null, right: null }, { left: null, right: null }];
+    this._handEnergy = [{ left: 0, right: 0 }, { left: 0, right: 0 }];
+    this._lastSeenMs = [0, 0];
   }
 
   setDemoMode(enabled) {
@@ -107,12 +178,27 @@ export class FootballVision {
   /**
    * Picks the best active fist/palm for a player slot using 1:1 DIRECT screen coordinates
    * so the paddle locks pixel-for-pixel directly on top of your real fist!
+   * Tracks elevation + recent hand motion energy so a raised active arm NEVER snaps down
+   * to a passively hanging hand at the hip!
    */
   _pickPaddleTarget(person, slot, puckPos) {
     if (!person) return null;
     const lh = person.leftHand;
     const rh = person.rightHand;
     if (!lh && !rh) return null;
+
+    // Update smoothed motion energy for each hand (distinguishes active playing arm vs hanging arm)
+    const prev = this._prevHands[slot];
+    const energy = this._handEnergy[slot];
+    for (const [side, h] of [['left', lh], ['right', rh]]) {
+      if (h && prev[side]) {
+        const step = Math.hypot(h.x - prev[side].x, h.y - prev[side].y);
+        energy[side] = energy[side] * 0.72 + Math.min(0.18, step) * 0.28;
+      } else {
+        energy[side] *= 0.75;
+      }
+      prev[side] = h ? { x: h.x, y: h.y } : null;
+    }
 
     // 1:1 direct screen mapping (clamped cleanly to each player's half of the court!)
     const minX = slot === 0 ? 0.062 : 0.542;
@@ -122,34 +208,58 @@ export class FootballVision {
       y: Math.max(0.09, Math.min(0.91, h.y))
     });
 
-    // Prefer a hand that is actually inside this player's half of the court
-    const inHalf = (h) => h && (slot === 0 ? h.x <= 0.55 : h.x >= 0.45) && h.y <= 0.95;
-    const lIn = inHalf(lh);
-    const rIn = inHalf(rh);
+    const hipY = person.hipY ?? 0.90;
+    const shY = person.shoulderY ?? 0.45;
+    const isBotSlot = slot === 0 && this.mode === 'bot';
+
+    // Generous court-half reach check (especially in 1P bot mode so reaching near center never drops your active arm!)
+    const inReach = (h) => {
+      if (!h || h.y > 0.96) return false;
+      if (isBotSlot) return h.x <= 0.74;
+      return slot === 0 ? h.x <= 0.58 : h.x >= 0.42;
+    };
+
+    const scoreHand = (h, side) => {
+      if (!h) return -999;
+      let score = 0;
+      const raised = h.y < hipY - 0.04;
+      const chestHigh = h.y < shY + 0.24;
+      if (inReach(h)) score += 1.4;
+      if (raised) score += 1.5;
+      if (chestHigh) score += 0.55;
+      // Reward higher hand slightly & strongly reward actively moving hand
+      score += (1 - Math.max(0, Math.min(1, h.y))) * 0.65;
+      score += energy[side] * 26.0;
+      // Confidence bonus so a clear visible wrist beats a low-confidence occluded guess
+      score += (h.vis ?? 0.5) * 0.45;
+      // Sticky hysteresis to prevent rapid hand flipping
+      if (this.activeHandSide[slot] === side) score += 0.42;
+      // Only break ties by puck proximity when the hand is actually raised/active!
+      if (puckPos && raised) {
+        const mp = mapPoint(h);
+        const d = Math.hypot(mp.x - puckPos.x, mp.y - puckPos.y);
+        score += Math.max(0, 0.55 - d) * 0.7;
+      }
+      return score;
+    };
 
     let chosen = null;
-    if (lIn && !rIn) {
+    if (lh && rh) {
+      const sl = scoreHand(lh, 'left');
+      const sr = scoreHand(rh, 'right');
+      if (sl >= sr) {
+        this.activeHandSide[slot] = 'left';
+        chosen = lh;
+      } else {
+        this.activeHandSide[slot] = 'right';
+        chosen = rh;
+      }
+    } else if (lh) {
       this.activeHandSide[slot] = 'left';
       chosen = lh;
-    } else if (rIn && !lIn) {
+    } else {
       this.activeHandSide[slot] = 'right';
       chosen = rh;
-    } else if (lh && rh) {
-      const lm = mapPoint(lh);
-      const rm = mapPoint(rh);
-      if (puckPos) {
-        const dl = Math.hypot(lm.x - puckPos.x, lm.y - puckPos.y);
-        const dr = Math.hypot(rm.x - puckPos.x, rm.y - puckPos.y);
-        const cur = this.activeHandSide[slot];
-        if (cur === 'left' && dr + 0.08 < dl) this.activeHandSide[slot] = 'right';
-        else if (cur === 'right' && dl + 0.08 < dr) this.activeHandSide[slot] = 'left';
-        chosen = this.activeHandSide[slot] === 'left' ? lh : rh;
-      } else {
-        // Pick whichever hand is raised higher in the frame
-        chosen = lh.y < rh.y ? lh : rh;
-      }
-    } else {
-      chosen = lh || rh;
     }
 
     return chosen ? mapPoint(chosen) : null;
@@ -187,6 +297,14 @@ export class FootballVision {
   refreshFromLatest(puckPos = null) {
     const res = this._lastWorkerResult;
     if (!res) return this.state;
+
+    // Run One-Euro filter EXACTLY ONCE per real worker inference result (never 5x on duplicate frames!)
+    if (res.seq === this._lastProcessedSeq) {
+      return this.state;
+    }
+    this._lastProcessedSeq = res.seq;
+
+    const sampleTs = res.ts || performance.now();
     this.state.detectedCount = res.detectedCount || 0;
     this.state.exitProgress = res.exitProgress || 0;
 
@@ -194,8 +312,17 @@ export class FootballVision {
       const person = res.slots?.[slot] || null;
       this.state.present[slot] = Boolean(person);
       this.state.heads[slot] = person ? person.head : null;
-      const target = this._pickPaddleTarget(person, slot, puckPos);
-      if (target) this.state.targets[slot] = target;
+      const rawTarget = this._pickPaddleTarget(person, slot, puckPos);
+      if (rawTarget) {
+        // If hand was lost for >450ms, reset filter so paddle snaps cleanly without stale velocity
+        if (this._lastSeenMs[slot] && (sampleTs - this._lastSeenMs[slot]) > 450) {
+          this.filters[slot].reset();
+        }
+        this._lastSeenMs[slot] = sampleTs;
+        this.state.targets[slot] = this.filters[slot].filter(rawTarget.x, rawTarget.y, sampleTs);
+      } else if (this._lastSeenMs[slot] && (sampleTs - this._lastSeenMs[slot]) > 350) {
+        this.state.targets[slot] = null;
+      }
     }
     return this.state;
   }

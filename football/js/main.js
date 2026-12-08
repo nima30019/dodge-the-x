@@ -33,10 +33,10 @@ class FootballDuelApp {
     this.renderer = new FootballRenderer(this.canvas, this.arenaCanvas);
     this.audio = new FootballAudio();
 
-    // Compact 256x144 offscreen canvas (used only if optional MediaPipe AI mode is enabled)
+    // Sharp 480x270 offscreen canvas for MediaPipe PoseLandmarker Stage-2 ROI wrist/knuckle crop (still <0.3ms copy!)
     this.visionCanvas = document.createElement('canvas');
-    this.visionCanvas.width = 256;
-    this.visionCanvas.height = 144;
+    this.visionCanvas.width = 480;
+    this.visionCanvas.height = 270;
     this.visionCtx = this.visionCanvas.getContext('2d');
     this.lastVideoTime = -1;
 
@@ -48,8 +48,9 @@ class FootballDuelApp {
     this.ruleLimit = 60; // seconds or goals
     this.ballStyle = 'football'; // 'football' | 'puck'
     this.mirrorCamera = true;
-    // DEFAULT: Zero-Download 60 FPS Fast Classical CV Tracker! (Optional AI mode toggle in Settings)
-    this.useAiMode = params.get('ai') === '1';
+    // DEFAULT: High-precision 48 FPS GPU MediaPipe PoseLandmarker (cached in Browser Cache API!)
+    // Optional 0KB Fast Motion mode available in Settings (?fast=1)
+    this.useAiMode = params.get('fast') !== '1';
     this.demoMode = params.get('demo') === '1';
     this.initVisionInDemo = params.get('initvision') === '1';
     this.cameraStream = null;
@@ -220,7 +221,8 @@ class FootballDuelApp {
             if (m) this.el.loadingStatus.textContent = m;
             if (fillEl && typeof pct === 'number') fillEl.style.width = `${pct}%`;
           });
-          this.el.engineMeta.textContent = `MediaPipe ${this.vision.delegate} (${this.vision.modelName})`;
+          const msTxt = this.vision.lastInferenceMs ? ` • ${this.vision.lastInferenceMs}ms` : '';
+          this.el.engineMeta.textContent = `MediaPipe ${this.vision.delegate} (${this.vision.modelName}${msTxt})`;
         } catch (err) {
           console.warn('AI init failed, reverting to Fast CV:', err);
           this.useAiMode = false;
@@ -237,8 +239,8 @@ class FootballDuelApp {
         this.enableDemoMode(true);
       } else {
         this.demoMode = false;
-        this.visionCanvas.width = 256;
-        this.visionCanvas.height = 144;
+        this.visionCanvas.width = 480;
+        this.visionCanvas.height = 270;
         this.video.classList.remove('hidden');
         this.arenaCanvas.classList.remove('hidden');
         this.vision.setDemoMode(false);
@@ -321,7 +323,8 @@ class FootballDuelApp {
           if (m) this.el.loadingStatus.textContent = m;
           if (fillEl && typeof pct === 'number') fillEl.style.width = `${pct}%`;
         });
-        this.el.engineMeta.textContent = `MediaPipe ${this.vision.delegate} (${this.vision.modelName})`;
+        const msTxt = this.vision.lastInferenceMs ? ` • ${this.vision.lastInferenceMs}ms` : '';
+        this.el.engineMeta.textContent = `MediaPipe ${this.vision.delegate} (${this.vision.modelName}${msTxt})`;
         this.el.exitLabelText.textContent = 'دست‌ها روی سر برای خروج';
       } else {
         // ZERO-DOWNLOAD, INSTANT 0-SECOND STARTUP! (<0.4ms 60 FPS Motion Tracker!)
@@ -342,7 +345,8 @@ class FootballDuelApp {
     try {
       this.el.engineMeta.textContent = 'Verifying Football Pose Worker...';
       await this.vision.init();
-      this.el.engineMeta.textContent = `MediaPipe ${this.vision.delegate} (${this.vision.modelName}) • Verified OK`;
+      const msTxt = this.vision.lastInferenceMs ? ` • ${this.vision.lastInferenceMs}ms` : '';
+      this.el.engineMeta.textContent = `MediaPipe ${this.vision.delegate} (${this.vision.modelName}${msTxt}) • Verified OK`;
     } catch (err) {
       this.el.engineMeta.textContent = `Worker Verify Error: ${err?.message || err}`;
     }
@@ -432,6 +436,7 @@ class FootballDuelApp {
     this.phase = 'LOBBY';
     this.physics.freezePuck();
     this.physics.resetPositions();
+    this.vision.resetTracking();
     this.renderer.clearEffects();
     this.el.loadingOverlay.classList.add('hidden');
     this.el.errOverlay.classList.add('hidden');

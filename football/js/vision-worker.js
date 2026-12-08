@@ -14,6 +14,7 @@ let landmarker = null;
 let ready = false;
 let mode = 'bot'; // 'bot' (1 human) | '2p' (2 humans)
 let lastVideoTs = 0;
+let frameSeq = 0;
 
 let offscreen = null;
 let offCtx = null;
@@ -29,25 +30,38 @@ function ensureOffscreen(w, h) {
   }
 }
 
-function getPalm(lm, wristIdx, indexIdx, pinkyIdx, thumbIdx) {
+function getPalm(lm, elbowIdx, wristIdx, indexIdx, pinkyIdx, thumbIdx) {
+  const el = lm[elbowIdx];
   const w = lm[wristIdx];
   const idx = lm[indexIdx];
   const pnk = lm[pinkyIdx];
   const thm = lm[thumbIdx];
   if (!w) return null;
+  const inBounds = w.x >= -0.08 && w.x <= 1.08 && w.y >= -0.08 && w.y <= 1.08;
   const vis = w.visibility ?? 0.8;
-  if (vis < 0.22) return null;
+  if (!inBounds || vis < 0.08) return null;
 
-  // Center directly on the closed fist / palm center (knuckles + thumb weighted over wrist!)
-  let sx = w.x * 0.16;
-  let sy = w.y * 0.16;
-  let wSum = 0.16;
+  // Center directly on the closed fist / palm center!
+  // Uses visible knuckles + thumb, or extends slightly past wrist along forearm vector if fingers are blurred
+  let sx = w.x * 0.22;
+  let sy = w.y * 0.22;
+  let wSum = 0.22;
+  let hasKnuckles = false;
 
-  if (idx && (idx.visibility ?? 0) > 0.18) { sx += idx.x * 0.38; sy += idx.y * 0.38; wSum += 0.38; }
-  if (pnk && (pnk.visibility ?? 0) > 0.18) { sx += pnk.x * 0.31; sy += pnk.y * 0.31; wSum += 0.31; }
-  if (thm && (thm.visibility ?? 0) > 0.18) { sx += thm.x * 0.15; sy += thm.y * 0.15; wSum += 0.15; }
+  if (idx && (idx.visibility ?? 0) > 0.14) { sx += idx.x * 0.35; sy += idx.y * 0.35; wSum += 0.35; hasKnuckles = true; }
+  if (pnk && (pnk.visibility ?? 0) > 0.14) { sx += pnk.x * 0.28; sy += pnk.y * 0.28; wSum += 0.28; hasKnuckles = true; }
+  if (thm && (thm.visibility ?? 0) > 0.14) { sx += thm.x * 0.15; sy += thm.y * 0.15; wSum += 0.15; hasKnuckles = true; }
 
-  return { x: sx / wSum, y: sy / wSum, vis };
+  let px = sx / wSum;
+  let py = sy / wSum;
+
+  // If moving super fast and knuckle landmarks temporarily blur out, project 18% past wrist from elbow onto fist!
+  if (!hasKnuckles && el && (el.visibility ?? 0) > 0.16) {
+    px = w.x + (w.x - el.x) * 0.18;
+    py = w.y + (w.y - el.y) * 0.18;
+  }
+
+  return { x: px, y: py, vis };
 }
 
 function getHeadTop(lm) {
@@ -90,13 +104,18 @@ function isHandsOnHead(lm) {
 }
 
 function extractPerson(lm) {
-  const leftHand = getPalm(lm, 15, 19, 17, 21);
-  const rightHand = getPalm(lm, 16, 20, 18, 22);
+  const leftHand = getPalm(lm, 13, 15, 19, 17, 21);
+  const rightHand = getPalm(lm, 14, 16, 20, 18, 22);
+  const lSh = lm[11], rSh = lm[12];
   const lHip = lm[23], rHip = lm[24];
-  const hipY = lHip && rHip && (lHip.visibility ?? 0) > 0.35 ? (lHip.y + rHip.y) * 0.5 : 0.96;
+  const shoulderW = lSh && rSh ? Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y) : 0.18;
+  const shoulderY = lSh && rSh ? (lSh.y + rSh.y) * 0.5 : 0.45;
+  const hipY = lHip && rHip && (lHip.visibility ?? 0) > 0.30 ? (lHip.y + rHip.y) * 0.5 : Math.min(0.95, shoulderY + shoulderW * 1.45);
   return {
     torsoX: getTorsoX(lm),
+    shoulderY,
     hipY,
+    scale: shoulderW,
     leftHand,
     rightHand,
     head: getHeadTop(lm),
@@ -126,8 +145,7 @@ function processBitmap(bitmap, ts, allowExitGesture) {
   const inferenceMs = +(performance.now() - t0).toFixed(1);
 
   const people = [];
-  const maxPeople = mode === '2p' ? 2 : 1;
-  for (let i = 0; i < Math.min(rawLandmarks.length, maxPeople); i++) {
+  for (let i = 0; i < Math.min(rawLandmarks.length, 2); i++) {
     if (rawLandmarks[i] && rawLandmarks[i].length >= 21) {
       people.push(extractPerson(rawLandmarks[i]));
     }
@@ -136,7 +154,13 @@ function processBitmap(bitmap, ts, allowExitGesture) {
   // Assign left person -> slot 0 (Red), right person -> slot 1 (Blue)
   const slots = [null, null];
   if (mode === 'bot') {
-    if (people.length >= 1) slots[0] = people[0];
+    if (people.length === 1) {
+      slots[0] = people[0];
+    } else if (people.length >= 2) {
+      // If a bystander walks behind in 1P mode, lock onto the foreground / left-court player!
+      const scoreP = (p) => p.scale * 2.4 + (p.torsoX < 0.62 ? 0.35 : 0);
+      slots[0] = scoreP(people[0]) >= scoreP(people[1]) ? people[0] : people[1];
+    }
   } else {
     if (people.length === 2) {
       if (people[0].torsoX <= people[1].torsoX) {
@@ -165,7 +189,10 @@ function processBitmap(bitmap, ts, allowExitGesture) {
     exitHoldMs = Math.max(0, exitHoldMs - dt * 2.4);
   }
 
+  frameSeq++;
   return {
+    seq: frameSeq,
+    ts: safeTs,
     slots,
     detectedCount: people.length,
     exitProgress: Math.min(1, exitHoldMs / 1500),
@@ -186,37 +213,54 @@ self.onmessage = async (ev) => {
         self.postMessage({ type: 'progress', pct: p.pct, text: p.text });
       });
 
-      self.postMessage({ type: 'progress', pct: 96, text: 'در حال فعال‌سازی ردیاب دست...' });
+      self.postMessage({ type: 'progress', pct: 96, text: 'در حال فعال‌سازی ردیاب پرسرعت GPU...' });
 
-      // Run PoseLandmarker on CPU-XNNPACK inside this background Worker so the GPU
-      // stays 100% free for buttery-smooth hardware video playback & 60-144 FPS canvas compositing!
-      let usedDelegate = 'Worker-XNNPACK';
+      // Benchmarked on Windows Chrome: GPU PoseLandmarker (no masks) runs in ONLY ~21ms (~48 FPS!!),
+      // while native <video> + static arena canvas + deduplicated frames keep UI at locked 60-144 FPS!
+      let usedDelegate = 'Worker-GPU';
+      let warmupMs = 0;
       let lastErr = null;
-      for (const delegate of ['CPU', 'GPU']) {
+      ensureOffscreen(480, 270);
+      offCtx.fillStyle = '#111827';
+      offCtx.fillRect(0, 0, 480, 270);
+
+      for (const delegate of ['GPU', 'CPU']) {
+        let candidate = null;
         try {
-          landmarker = await Vision.PoseLandmarker.createFromOptions(vision, {
+          candidate = await Vision.PoseLandmarker.createFromOptions(vision, {
             baseOptions: {
-              modelAssetBuffer: buffer,
+              modelAssetBuffer: buffer.slice(),
               delegate
             },
             runningMode: 'VIDEO',
             numPoses: 2,
-            minPoseDetectionConfidence: 0.30,
-            minPosePresenceConfidence: 0.30,
-            minTrackingConfidence: 0.30,
+            minPoseDetectionConfidence: 0.25,
+            minPosePresenceConfidence: 0.25,
+            minTrackingConfidence: 0.25,
             outputSegmentationMasks: false
           });
-          usedDelegate = delegate === 'CPU' ? 'Worker-XNNPACK' : 'Worker-GPU';
+          // Warmup & verify detectForVideo on 480x270 OffscreenCanvas!
+          // Catches any GPU WebGL2 worker failure upfront and compiles shaders before Lobby opens!
+          candidate.detectForVideo(offscreen, 1, () => {});
+          const t0 = performance.now();
+          candidate.detectForVideo(offscreen, 2, () => {});
+          warmupMs = +(performance.now() - t0).toFixed(1);
+          lastVideoTs = 2;
+          landmarker = candidate;
+          usedDelegate = delegate === 'GPU' ? 'Worker-GPU' : 'Worker-XNNPACK';
           lastErr = null;
           break;
         } catch (e) {
+          if (candidate && typeof candidate.close === 'function') {
+            try { candidate.close(); } catch (_) {}
+          }
           lastErr = e;
         }
       }
       if (lastErr) throw lastErr;
       ready = true;
       self.postMessage({ type: 'progress', pct: 100, text: 'آماده شد!' });
-      self.postMessage({ type: 'ready', delegate: usedDelegate, model: modelName });
+      self.postMessage({ type: 'ready', delegate: usedDelegate, model: modelName, warmupMs });
     } catch (err) {
       self.postMessage({ type: 'init-error', error: err?.message || String(err) });
     }

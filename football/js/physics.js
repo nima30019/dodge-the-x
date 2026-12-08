@@ -236,7 +236,7 @@ export class FootballPhysics {
     const prevY = pad.y;
 
     // Ultra-snappy tracking so the paddle stays glued directly on your fist with zero trailing lag!
-    const alpha = 1 - Math.exp(-44 * dt);
+    const alpha = 1 - Math.exp(-54 * dt);
     pad.x += (tx - pad.x) * alpha;
     pad.y += (ty - pad.y) * alpha;
     this._clampPaddle(pad, slot);
