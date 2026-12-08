@@ -330,7 +330,11 @@ class GhereshBedeApp {
       await this._populateCameras();
 
       this.el.loadingStatus.textContent = 'در حال راه‌اندازی ردیاب کامل بدن در پس‌زمینه...';
-      await this.vision.init((m) => { this.el.loadingStatus.textContent = m; });
+      const fillEl = document.getElementById('load-bar-fill');
+      await this.vision.init((m, pct) => {
+        if (m) this.el.loadingStatus.textContent = m;
+        if (fillEl && typeof pct === 'number') fillEl.style.width = `${pct}%`;
+      });
       this.el.engineMeta.textContent = `MediaPipe ${this.vision.delegate} (${this.vision.modelName}) • 13-Point Body Tracking`;
       this.cameraReady = true;
       this.showLobby();
@@ -373,9 +377,17 @@ class GhereshBedeApp {
     this.cameraStream = stream;
     this.video.srcObject = stream;
     await new Promise((resolve) => {
-      const done = () => { this.video.play().then(resolve).catch(resolve); };
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        this.video.play().then(resolve).catch(resolve);
+      };
       if (this.video.readyState >= 2) done();
-      else this.video.onloadeddata = done;
+      else {
+        this.video.onloadeddata = done;
+        setTimeout(done, 2500);
+      }
     });
   }
 

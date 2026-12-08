@@ -69,6 +69,10 @@ export class VisionEngine {
         const msg = ev.data;
         if (!msg) return;
 
+        if (msg.type === 'progress') {
+          onProgress?.(msg.text, msg.pct);
+          return;
+        }
         if (msg.type === 'ready') {
           this.ready = true;
           this.delegate = msg.delegate || 'Worker-XNNPACK';

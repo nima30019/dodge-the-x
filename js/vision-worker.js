@@ -10,6 +10,7 @@
 /* global importScripts, Vision, OffscreenCanvas */
 
 importScripts('../vendor/mediapipe/vision_bundle.js');
+importScripts('../vendor/mediapipe/model-loader.js');
 
 const PLAYER_COLORS = [
   { id: 0, name: 'P1', hex: '#FF7849', rgb: [255, 120, 73] },
@@ -388,34 +389,28 @@ self.onmessage = async (ev) => {
 
   if (msg.type === 'init') {
     try {
-      const candidates = [msg.model || 'pose_landmarker_lite.task', 'pose_landmarker_full.task'];
+      self.postMessage({ type: 'progress', pct: 8, text: 'در حال بارگذاری موتور WebAssembly...' });
       const vision = await Vision.FilesetResolver.forVisionTasks('../vendor/mediapipe/wasm');
-      let loadedModel = candidates[0];
-      let lastErr = null;
-      for (const modelFile of candidates) {
-        try {
-          landmarker = await Vision.PoseLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: `../models/${modelFile}`,
-              delegate: 'CPU'
-            },
-            runningMode: 'VIDEO',
-            numPoses: 2,
-            minPoseDetectionConfidence: 0.30,
-            minPosePresenceConfidence: 0.30,
-            minTrackingConfidence: 0.30,
-            outputSegmentationMasks: true
-          });
-          loadedModel = modelFile;
-          lastErr = null;
-          break;
-        } catch (e) {
-          lastErr = e;
-        }
-      }
-      if (lastErr) throw lastErr;
+      const { buffer, modelName } = await self.loadCachedModelBuffer('../models/', (p) => {
+        self.postMessage({ type: 'progress', pct: p.pct, text: p.text });
+      });
+
+      self.postMessage({ type: 'progress', pct: 96, text: 'در حال فعال‌سازی مدل جداسازی بدن...' });
+      landmarker = await Vision.PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetBuffer: buffer,
+          delegate: 'CPU'
+        },
+        runningMode: 'VIDEO',
+        numPoses: 2,
+        minPoseDetectionConfidence: 0.30,
+        minPosePresenceConfidence: 0.30,
+        minTrackingConfidence: 0.30,
+        outputSegmentationMasks: true
+      });
       ready = true;
-      self.postMessage({ type: 'ready', delegate: 'Worker-XNNPACK', model: loadedModel });
+      self.postMessage({ type: 'progress', pct: 100, text: 'آماده شد!' });
+      self.postMessage({ type: 'ready', delegate: 'Worker-XNNPACK', model: modelName });
     } catch (err) {
       self.postMessage({ type: 'init-error', error: err?.message || String(err) });
     }

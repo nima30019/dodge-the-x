@@ -9,6 +9,7 @@
 /* global importScripts, Vision, OffscreenCanvas */
 
 importScripts('../../vendor/mediapipe/vision_bundle.js');
+importScripts('../../vendor/mediapipe/model-loader.js');
 
 let landmarker = null;
 let ready = false;
@@ -307,41 +308,42 @@ self.onmessage = async (ev) => {
 
   if (msg.type === 'init') {
     try {
-      const candidates = ['pose_landmarker_lite.task', 'pose_landmarker_full.task'];
+      self.postMessage({ type: 'progress', pct: 8, text: 'در حال بارگذاری موتور WebAssembly...' });
       const vision = await Vision.FilesetResolver.forVisionTasks('../../vendor/mediapipe/wasm');
-      let loadedModel = candidates[0];
+
+      const { buffer, modelName } = await self.loadCachedModelBuffer('../../models/', (p) => {
+        self.postMessage({ type: 'progress', pct: p.pct, text: p.text });
+      });
+
+      self.postMessage({ type: 'progress', pct: 96, text: 'در حال فعال‌سازی ردیاب بدن...' });
       let usedDelegate = 'Worker-XNNPACK';
       let lastErr = null;
 
-      // CPU-XNNPACK off-thread leaves GPU 100% free for 60-144 FPS video & neon particles!
       for (const delegate of ['CPU', 'GPU']) {
-        for (const modelFile of candidates) {
-          try {
-            landmarker = await Vision.PoseLandmarker.createFromOptions(vision, {
-              baseOptions: {
-                modelAssetPath: `../../models/${modelFile}`,
-                delegate
-              },
-              runningMode: 'VIDEO',
-              numPoses: 2,
-              minPoseDetectionConfidence: 0.30,
-              minPosePresenceConfidence: 0.30,
-              minTrackingConfidence: 0.30,
-              outputSegmentationMasks: false
-            });
-            loadedModel = modelFile;
-            usedDelegate = delegate === 'CPU' ? 'Worker-XNNPACK' : 'Worker-GPU';
-            lastErr = null;
-            break;
-          } catch (e) {
-            lastErr = e;
-          }
+        try {
+          landmarker = await Vision.PoseLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetBuffer: buffer,
+              delegate
+            },
+            runningMode: 'VIDEO',
+            numPoses: 2,
+            minPoseDetectionConfidence: 0.30,
+            minPosePresenceConfidence: 0.30,
+            minTrackingConfidence: 0.30,
+            outputSegmentationMasks: false
+          });
+          usedDelegate = delegate === 'CPU' ? 'Worker-XNNPACK' : 'Worker-GPU';
+          lastErr = null;
+          break;
+        } catch (e) {
+          lastErr = e;
         }
-        if (!lastErr) break;
       }
       if (lastErr) throw lastErr;
       ready = true;
-      self.postMessage({ type: 'ready', delegate: usedDelegate, model: loadedModel });
+      self.postMessage({ type: 'progress', pct: 100, text: 'آماده شد!' });
+      self.postMessage({ type: 'ready', delegate: usedDelegate, model: modelName });
     } catch (err) {
       self.postMessage({ type: 'init-error', error: err?.message || String(err) });
     }

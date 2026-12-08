@@ -444,13 +444,17 @@ class DodgeTheXApp {
     this.cameraStream = stream;
     this.video.srcObject = stream;
     await new Promise((resolve) => {
+      let finished = false;
       const done = () => {
+        if (finished) return;
+        finished = true;
         this.video.play().then(resolve).catch(resolve);
       };
       if (this.video.readyState >= 2) {
         done();
       } else {
         this.video.onloadeddata = done;
+        setTimeout(done, 2500);
       }
     });
   }
